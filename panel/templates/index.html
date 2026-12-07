@@ -1,0 +1,1812 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JNext Panel v2 — VPN Control Center</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    :root {
+      --bg-main: #080c16;
+      --bg-side: #0b101d;
+      --bg-card: #101728;
+      --border-subtle: rgba(148, 163, 184, 0.12);
+    }
+    body {
+      background-color: var(--bg-main);
+      color: #e2e8f0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    .sidebar {
+      background-color: var(--bg-side);
+      border-right: 1px solid var(--border-subtle);
+    }
+    .panel-card {
+      background: linear-gradient(180deg, rgba(18, 26, 46, 0.92) 0%, rgba(13, 19, 34, 0.96) 100%);
+      border: 1px solid var(--border-subtle);
+    }
+    .nav-item {
+      transition: all 0.16s ease;
+    }
+    .nav-item.active {
+      background: linear-gradient(90deg, rgba(14, 165, 233, 0.22) 0%, rgba(59, 130, 246, 0.08) 100%);
+      color: #38bdf8;
+      border-left: 3px solid #38bdf8;
+    }
+    .nav-item:not(.active):hover {
+      background: rgba(30, 41, 59, 0.55);
+      color: #f8fafc;
+    }
+    .modal-backdrop {
+      background: rgba(3, 7, 18, 0.78);
+      backdrop-filter: blur(6px);
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #080c16; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: #334155; }
+  </style>
+</head>
+<body class="h-screen overflow-hidden flex">
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-sm"></div>
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="mobileOverlay" onclick="toggleMobileSidebar(false)" class="fixed inset-0 bg-black/60 z-30 hidden lg:hidden"></div>
+
+  <!-- Left Sidebar (3X-UI Style) -->
+  <aside id="sidebar" class="sidebar fixed lg:static inset-y-0 left-0 z-40 w-64 flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200">
+    <!-- Brand -->
+    <div class="h-16 px-5 flex items-center justify-between border-b border-slate-800/80">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500 via-blue-600 to-purple-600 flex items-center justify-center shadow-md shadow-cyan-500/20">
+          <i data-lucide="shield-check" class="w-4 h-4 text-white"></i>
+        </div>
+        <div>
+          <div class="font-bold text-sm tracking-wide text-white leading-tight">JNEXT PANEL</div>
+          <div class="text-[10px] text-cyan-400 font-medium">v2.0 Cyber Core</div>
+        </div>
+      </div>
+      <button onclick="toggleMobileSidebar(false)" class="lg:hidden text-slate-400 hover:text-white">
+        <i data-lucide="x" class="w-5 h-5"></i>
+      </button>
+    </div>
+
+    <!-- Quick Search -->
+    <div class="p-3">
+      <div class="relative">
+        <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-3 top-2.5"></i>
+        <input id="globalSearch" type="text" placeholder="Search clients..."
+          oninput="handleGlobalSearch(this.value)"
+          class="w-full pl-9 pr-12 py-2 text-xs rounded-lg bg-slate-900/90 border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500/60" />
+        <span class="absolute right-2.5 top-2 text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">Ctrl K</span>
+      </div>
+    </div>
+
+    <!-- Navigation -->
+    <nav class="flex-1 overflow-y-auto px-2 py-1 space-y-0.5 text-sm">
+      <button onclick="switchTab('overview')" data-tab="overview" class="nav-item active w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-slate-300 font-medium">
+        <i data-lucide="gauge" class="w-4 h-4"></i> Overview
+      </button>
+      <button onclick="switchTab('inbounds')" data-tab="inbounds" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-slate-300 font-medium">
+        <i data-lucide="arrow-down-to-line" class="w-4 h-4"></i> Inbounds
+      </button>
+      <button onclick="switchTab('clients')" data-tab="clients" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-slate-300 font-medium">
+        <i data-lucide="users" class="w-4 h-4"></i> Clients
+      </button>
+      <button onclick="switchTab('ssh')" data-tab="ssh" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-slate-300 font-medium">
+        <i data-lucide="terminal" class="w-4 h-4"></i> SSH &amp; Stunnel
+      </button>
+      <button onclick="switchTab('ssl')" data-tab="ssl" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-slate-300 font-medium">
+        <i data-lucide="lock" class="w-4 h-4"></i> SSL Manager
+      </button>
+      <button onclick="switchTab('templates')" data-tab="templates" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-slate-300 font-medium">
+        <i data-lucide="globe" class="w-4 h-4"></i> ISP Templates
+      </button>
+      <button onclick="switchTab('logs')" data-tab="logs" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-slate-300 font-medium">
+        <i data-lucide="file-text" class="w-4 h-4"></i> Logs &amp; Ports
+      </button>
+      <button onclick="switchTab('settings')" data-tab="settings" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-slate-300 font-medium">
+        <i data-lucide="settings" class="w-4 h-4"></i> Panel Settings
+      </button>
+    </nav>
+
+    <!-- Bottom Logout -->
+    <div class="p-3 border-t border-slate-800/80">
+      <button onclick="logout()" class="w-full flex items-center gap-3 px-3.5 py-2 rounded-lg text-sm text-rose-400 hover:bg-rose-500/10 transition font-medium">
+        <i data-lucide="log-out" class="w-4 h-4"></i> Log Out
+      </button>
+    </div>
+  </aside>
+
+  <!-- Main Content -->
+  <div class="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
+
+    <!-- Top Header Bar -->
+    <header class="h-16 px-4 lg:px-6 bg-[#0b101d]/90 border-b border-slate-800/80 flex items-center justify-between gap-3 shrink-0">
+      <div class="flex items-center gap-3">
+        <button onclick="toggleMobileSidebar(true)" class="lg:hidden p-2 rounded-lg bg-slate-800/80 text-slate-300">
+          <i data-lucide="menu" class="w-5 h-5"></i>
+        </button>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span id="badgeXray" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">
+            <span class="w-2 h-2 rounded-full bg-slate-500"></span> Xray
+          </span>
+          <span id="badgeStunnel" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">
+            <span class="w-2 h-2 rounded-full bg-slate-500"></span> Stunnel
+          </span>
+          <span id="badgeBbr" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
+            TCP BBR
+          </span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button onclick="serviceAction('xray', 'restart')" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 transition">
+          <i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i> <span class="hidden sm:inline">Restart Xray</span>
+        </button>
+        <button onclick="switchTab('logs')" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+          <i data-lucide="terminal-square" class="w-3.5 h-3.5"></i> <span class="hidden md:inline">Logs</span>
+        </button>
+        <a href="/api/backup" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i> <span class="hidden md:inline">Backup DB</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- Scrollable Tab Body -->
+    <main class="flex-1 overflow-y-auto p-4 lg:p-6">
+
+      <!-- ==================== TAB: OVERVIEW ==================== -->
+      <section id="tab-overview" class="tab-section space-y-5">
+        <!-- 4 Resource Metric Cards (3X-UI Style) -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div class="panel-card rounded-xl p-4">
+            <div class="flex items-center justify-between text-xs text-slate-400 mb-2">
+              <span class="flex items-center gap-1.5 uppercase font-semibold"><i data-lucide="cpu" class="w-3.5 h-3.5 text-cyan-400"></i> CPU</span>
+              <span id="cpuCores" class="text-slate-500">- Cores</span>
+            </div>
+            <div class="text-2xl font-bold text-white"><span id="cpuPct">0</span><span class="text-sm text-slate-400 ml-0.5">%</span></div>
+            <div id="cpuLoad" class="text-[11px] text-slate-400 mt-0.5">Load: 0.00, 0.00, 0.00</div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full mt-3 overflow-hidden">
+              <div id="cpuBar" class="h-full bg-gradient-to-r from-cyan-400 to-blue-500 transition-all duration-300" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="panel-card rounded-xl p-4">
+            <div class="flex items-center justify-between text-xs text-slate-400 mb-2">
+              <span class="flex items-center gap-1.5 uppercase font-semibold"><i data-lucide="memory-stick" class="w-3.5 h-3.5 text-purple-400"></i> RAM</span>
+              <span id="ramInfo" class="text-slate-500">0 / 0 GB</span>
+            </div>
+            <div class="text-2xl font-bold text-white"><span id="ramPct">0</span><span class="text-sm text-slate-400 ml-0.5">%</span></div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Physical Memory</div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full mt-3 overflow-hidden">
+              <div id="ramBar" class="h-full bg-gradient-to-r from-purple-400 to-indigo-500 transition-all duration-300" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="panel-card rounded-xl p-4">
+            <div class="flex items-center justify-between text-xs text-slate-400 mb-2">
+              <span class="flex items-center gap-1.5 uppercase font-semibold"><i data-lucide="repeat" class="w-3.5 h-3.5 text-amber-400"></i> SWAP</span>
+              <span id="swapInfo" class="text-slate-500">0 / 0 MB</span>
+            </div>
+            <div class="text-2xl font-bold text-white"><span id="swapPct">0</span><span class="text-sm text-slate-400 ml-0.5">%</span></div>
+            <div class="text-[11px] text-slate-400 mt-0.5">Virtual Memory</div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full mt-3 overflow-hidden">
+              <div id="swapBar" class="h-full bg-gradient-to-r from-amber-400 to-orange-500 transition-all duration-300" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="panel-card rounded-xl p-4">
+            <div class="flex items-center justify-between text-xs text-slate-400 mb-2">
+              <span class="flex items-center gap-1.5 uppercase font-semibold"><i data-lucide="hard-drive" class="w-3.5 h-3.5 text-emerald-400"></i> STORAGE</span>
+              <span id="diskInfo" class="text-slate-500">0 / 0 GB</span>
+            </div>
+            <div class="text-2xl font-bold text-white"><span id="diskPct">0</span><span class="text-sm text-slate-400 ml-0.5">%</span></div>
+            <div id="diskFree" class="text-[11px] text-slate-400 mt-0.5">Free: 0 GB</div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full mt-3 overflow-hidden">
+              <div id="diskBar" class="h-full bg-gradient-to-r from-emerald-400 to-teal-500 transition-all duration-300" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Network Chart & Connection Stats -->
+        <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
+          <div class="panel-card rounded-xl p-5 xl:col-span-2">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h2 class="text-sm font-semibold text-white">Live Network Throughput</h2>
+                <p class="text-xs text-slate-400">Real-time server interface traffic (non-loopback)</p>
+              </div>
+              <div class="flex items-center gap-4 text-xs font-semibold">
+                <span class="text-cyan-400">↑ Upload: <span id="netUpSpeed">0 KB/s</span></span>
+                <span class="text-purple-400">↓ Download: <span id="netDownSpeed">0 KB/s</span></span>
+              </div>
+            </div>
+            <div class="h-56">
+              <canvas id="netChart"></canvas>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4 pt-4 border-t border-slate-800/80 text-xs">
+              <div>
+                <div class="text-slate-500 uppercase text-[10px]">Total Sent</div>
+                <div id="netTotalSent" class="font-bold text-slate-200 mt-0.5">0 GB</div>
+              </div>
+              <div>
+                <div class="text-slate-500 uppercase text-[10px]">Total Received</div>
+                <div id="netTotalRecv" class="font-bold text-slate-200 mt-0.5">0 GB</div>
+              </div>
+              <div>
+                <div class="text-slate-500 uppercase text-[10px]">Client VPN Traffic</div>
+                <div id="sumClientTraffic" class="font-bold text-cyan-400 mt-0.5">0 GB</div>
+              </div>
+              <div>
+                <div class="text-slate-500 uppercase text-[10px]">Server Uptime</div>
+                <div id="sysUptime" class="font-bold text-slate-200 mt-0.5">-</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-card rounded-xl p-5 flex flex-col justify-between">
+            <div>
+              <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Connection Stats</h2>
+              <div class="mt-3 flex items-baseline gap-2">
+                <span id="sockTotal" class="text-4xl font-bold text-white">0</span>
+                <span class="text-sm text-slate-400">open sockets</span>
+              </div>
+              <div class="flex items-center gap-4 mt-2 text-xs">
+                <span class="text-cyan-400 font-medium">— TCP <b id="sockTcp">0</b></span>
+                <span class="text-amber-400 font-medium">— UDP <b id="sockUdp">0</b></span>
+              </div>
+
+              <div class="mt-6 space-y-3">
+                <div class="flex items-center justify-between p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+                  <span class="text-xs text-slate-400">Active Online Xray Clients</span>
+                  <span id="sumOnlineXray" class="text-sm font-bold text-emerald-400">0</span>
+                </div>
+                <div class="flex items-center justify-between p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+                  <span class="text-xs text-slate-400">Active Online SSH Users</span>
+                  <span id="sumOnlineSsh" class="text-sm font-bold text-cyan-400">0</span>
+                </div>
+                <div class="flex items-center justify-between p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+                  <span class="text-xs text-slate-400">Inbounds / Clients / SSH</span>
+                  <span id="sumCounts" class="text-sm font-bold text-white">0 / 0 / 0</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-5 pt-4 border-t border-slate-800/80 text-xs space-y-1 text-slate-400">
+              <div class="flex justify-between"><span>Server IP:</span> <span id="sumIp" class="text-slate-200 font-mono">-</span></div>
+              <div class="flex justify-between"><span>Direct (Grey):</span> <span id="sumDirectDom" class="text-slate-200 font-mono">-</span></div>
+              <div class="flex justify-between"><span>CDN (Orange):</span> <span id="sumCdnDom" class="text-amber-300 font-mono">-</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: INBOUNDS ==================== -->
+      <section id="tab-inbounds" class="tab-section hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-bold text-white">Inbounds</h2>
+            <p class="text-xs text-slate-400">Manage VLESS (WS / gRPC / Reality / XHTTP), VMess, Trojan &amp; Shadowsocks listeners</p>
+          </div>
+          <button onclick="openInboundModal()" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-sm font-semibold shadow-lg shadow-cyan-500/20 transition">
+            <i data-lucide="plus" class="w-4 h-4"></i> Add Inbound
+          </button>
+        </div>
+
+        <div class="panel-card rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-900/90 text-xs uppercase text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="px-4 py-3">Status</th>
+                  <th class="px-4 py-3">Remark</th>
+                  <th class="px-4 py-3">Protocol</th>
+                  <th class="px-4 py-3">Port</th>
+                  <th class="px-4 py-3">Transport / Security</th>
+                  <th class="px-4 py-3">Clients</th>
+                  <th class="px-4 py-3">Traffic (↑ / ↓)</th>
+                  <th class="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="inboundsTbody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: CLIENTS ==================== -->
+      <section id="tab-clients" class="tab-section hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-bold text-white">Clients</h2>
+            <p class="text-xs text-slate-400">Real-time Xray gRPC traffic tracking, accurate online IPs &amp; ISP link generator</p>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <select id="clientInboundFilter" onchange="renderClientsTable()" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-cyan-500">
+              <option value="">All Inbounds</option>
+            </select>
+            <button onclick="openClientModal()" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-sm font-semibold shadow-lg shadow-cyan-500/20 transition">
+              <i data-lucide="user-plus" class="w-4 h-4"></i> Add Client
+            </button>
+          </div>
+        </div>
+
+        <div class="panel-card rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-900/90 text-xs uppercase text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="px-4 py-3">Client / Status</th>
+                  <th class="px-4 py-3">Inbound</th>
+                  <th class="px-4 py-3">Online &amp; Real IP</th>
+                  <th class="px-4 py-3">Usage / Quota</th>
+                  <th class="px-4 py-3">Expiry</th>
+                  <th class="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="clientsTbody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: SSH & STUNNEL ==================== -->
+      <section id="tab-ssh" class="tab-section hidden space-y-5">
+        <div>
+          <h2 class="text-lg font-bold text-white">SSH &amp; Stunnel Manager</h2>
+          <p class="text-xs text-slate-400">Add ANY custom Direct SSH or Stunnel SSL port with automatic firewall configuration</p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <!-- Custom SSH / Stunnel Ports -->
+          <div class="panel-card rounded-xl p-5 space-y-4">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+              <i data-lucide="network" class="w-4 h-4 text-cyan-400"></i> Custom SSH / Stunnel Ports
+            </h3>
+            <form id="sshPortForm" onsubmit="addSshPort(event)" class="space-y-3">
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-[11px] text-slate-400">Port Number</label>
+                  <input id="sshNewPort" type="number" min="1" max="65535" required placeholder="e.g. 444 or 8443"
+                    oninput="debounceCheckPort(this.value, 'sshPortHint')"
+                    class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:border-cyan-400 focus:outline-none" />
+                </div>
+                <div>
+                  <label class="text-[11px] text-slate-400">Mode</label>
+                  <select id="sshNewMode" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:border-cyan-400 focus:outline-none">
+                    <option value="stunnel">Stunnel (SSL/TLS)</option>
+                    <option value="direct">Direct SSH</option>
+                  </select>
+                </div>
+              </div>
+              <div id="sshPortHint" class="text-[11px] min-h-[16px]"></div>
+              <input id="sshNewRemark" type="text" placeholder="Remark (optional, e.g. Mobitel SSL)"
+                class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:border-cyan-400 focus:outline-none" />
+              <button type="submit" class="w-full py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition">
+                + Add Custom Port
+              </button>
+            </form>
+
+            <div id="sshPortsList" class="space-y-2 pt-2 border-t border-slate-800"></div>
+          </div>
+
+          <!-- SSH Users -->
+          <div class="panel-card rounded-xl p-5 lg:col-span-2 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <i data-lucide="user-check" class="w-4 h-4 text-purple-400"></i> SSH Tunneling Accounts
+              </h3>
+              <button onclick="openSshUserModal()" class="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold transition">
+                + Create SSH User
+              </button>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-900/90 text-slate-400 uppercase border-b border-slate-800">
+                  <tr>
+                    <th class="px-3 py-2.5">Username</th>
+                    <th class="px-3 py-2.5">Password</th>
+                    <th class="px-3 py-2.5">Online / Limit</th>
+                    <th class="px-3 py-2.5">Expiry</th>
+                    <th class="px-3 py-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="sshUsersTbody" class="divide-y divide-slate-800/70"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: SSL MANAGER ==================== -->
+      <section id="tab-ssl" class="tab-section hidden space-y-5">
+        <div>
+          <h2 class="text-lg font-bold text-white">SSL Certificate Manager</h2>
+          <p class="text-xs text-slate-400">Dedicated SSL hub for Grey Cloud (Let's Encrypt) &amp; Orange Cloud (Cloudflare Origin Cert)</p>
+        </div>
+
+        <!-- Current Certificate Banner -->
+        <div class="panel-card rounded-xl p-5 border-l-4 border-l-cyan-500">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div class="text-xs text-slate-400 uppercase font-semibold">Active Server Certificate</div>
+              <div id="sslSubject" class="text-base font-bold text-white mt-1">Loading...</div>
+              <div id="sslIssuer" class="text-xs text-slate-400 mt-0.5">Issuer: -</div>
+              <div id="sslSans" class="text-xs text-cyan-400 mt-1 font-mono"></div>
+            </div>
+            <div class="text-right">
+              <span id="sslModeBadge" class="px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300">-</span>
+              <div id="sslExpiry" class="text-xs text-slate-400 mt-2">Expires: -</div>
+              <div id="sslDaysLeft" class="text-sm font-bold text-emerald-400 mt-0.5">- days remaining</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <!-- Let's Encrypt Card (Grey Cloud / vpn.jnext.me) -->
+          <div class="panel-card rounded-xl p-5 space-y-4">
+            <div class="flex items-center gap-2">
+              <span class="w-3 h-3 rounded-full bg-slate-400"></span>
+              <h3 class="text-sm font-bold text-white">Option A: Let's Encrypt Auto SSL (Grey Cloud / DNS-Only)</h3>
+            </div>
+            <p class="text-xs text-slate-400 leading-relaxed">
+              Use this for your <b class="text-slate-200">Grey Cloud (DNS-Only)</b> domain such as <code class="text-cyan-400">vpn.jnext.me</code>.
+              Certbot automatically verifies port 80 and syncs the certificate to Xray, Stunnel, and Panel HTTPS.
+            </p>
+            <form onsubmit="issueLetsEncrypt(event)" class="space-y-3">
+              <div>
+                <label class="text-xs text-slate-400">Grey Cloud Domain</label>
+                <input id="leDomain" type="text" required placeholder="vpn.jnext.me"
+                  class="w-full mt-1 px-3 py-2.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white focus:border-cyan-400 focus:outline-none" />
+              </div>
+              <div>
+                <label class="text-xs text-slate-400">Email (optional, for renewal notices)</label>
+                <input id="leEmail" type="email" placeholder="you@gmail.com"
+                  class="w-full mt-1 px-3 py-2.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white focus:border-cyan-400 focus:outline-none" />
+              </div>
+              <button id="leBtn" type="submit" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white text-sm font-semibold transition">
+                Issue / Renew Let's Encrypt SSL
+              </button>
+            </form>
+          </div>
+
+          <!-- Cloudflare Origin Cert Card (Orange Cloud / ap.jnext.me & *.jnext.me) -->
+          <div class="panel-card rounded-xl p-5 space-y-4">
+            <div class="flex items-center gap-2">
+              <span class="w-3 h-3 rounded-full bg-orange-400"></span>
+              <h3 class="text-sm font-bold text-white">Option B: Cloudflare Origin Cert (Orange Cloud / *.jnext.me)</h3>
+            </div>
+            <p class="text-xs text-slate-400 leading-relaxed">
+              Best for <b class="text-orange-300">ap.jnext.me (Orange Cloud)</b> + <b class="text-slate-200">*.jnext.me</b>!
+              Generate a 15-year Origin Certificate in Cloudflare Dashboard → SSL/TLS → Origin Server, then paste below (Set Cloudflare SSL mode to <b>Full (Strict)</b>).
+            </p>
+            <form onsubmit="saveCustomCert(event)" class="space-y-3">
+              <div>
+                <label class="text-xs text-slate-400">Origin Certificate (PEM)</label>
+                <textarea id="cfCertPem" rows="3" required placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
+                  class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-200 focus:border-cyan-400 focus:outline-none"></textarea>
+              </div>
+              <div>
+                <label class="text-xs text-slate-400">Private Key (PEM)</label>
+                <textarea id="cfKeyPem" rows="3" required placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"
+                  class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-200 focus:border-cyan-400 focus:outline-none"></textarea>
+              </div>
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-400 hover:to-amber-500 text-white text-sm font-semibold transition">
+                Save &amp; Sync Cloudflare Origin Cert
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Panel HTTPS Toggle Card -->
+        <div class="panel-card rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 class="text-sm font-bold text-white">Panel HTTPS Reverse Proxy (Nginx)</h3>
+            <p class="text-xs text-slate-400 mt-0.5">Access JNext Panel &amp; Customer Usage Pages securely over HTTPS (Port 2053 is Cloudflare compatible)</p>
+          </div>
+          <div class="flex items-center gap-3">
+            <input id="panelHttpsPort" type="number" value="2053" class="w-24 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white" />
+            <button onclick="togglePanelHttps(true)" class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold">Enable HTTPS</button>
+            <button onclick="togglePanelHttps(false)" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold border border-slate-700">Disable</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: ISP TEMPLATES ==================== -->
+      <section id="tab-templates" class="tab-section hidden space-y-5">
+        <div>
+          <h2 class="text-lg font-bold text-white">ISP &amp; CDN Link Templates</h2>
+          <p class="text-xs text-slate-400">Save custom Address / Host / SNI / Port presets for Sri Lankan ISPs (Mobitel, Dialog, Hutch, SLT)</p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div class="panel-card rounded-xl p-5">
+            <h3 class="text-sm font-bold text-white mb-3">Add ISP Preset</h3>
+            <form onsubmit="addTemplate(event)" class="space-y-3 text-xs">
+              <div>
+                <label class="text-slate-400">Preset Name</label>
+                <input id="tName" required placeholder="e.g. Mobitel Zero-Rated IPv6" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label class="text-slate-400">Address (Domain / IP / IPv6)</label>
+                <input id="tAddr" required placeholder="e.g. ap.jnext.me or 2606:4700:..." class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-slate-400">WS Host</label>
+                  <input id="tHost" placeholder="vpn.jnext.me" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+                </div>
+                <div>
+                  <label class="text-slate-400">TLS SNI</label>
+                  <input id="tSni" placeholder="ap.jnext.me" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-slate-400">Port Override (0=Inbound)</label>
+                  <input id="tPort" type="number" value="0" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+                </div>
+                <div>
+                  <label class="text-slate-400">uTLS Fingerprint</label>
+                  <select id="tFp" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white">
+                    <option value="chrome">chrome</option>
+                    <option value="firefox">firefox</option>
+                    <option value="safari">safari</option>
+                    <option value="ios">ios</option>
+                    <option value="random">random</option>
+                  </select>
+                </div>
+              </div>
+              <label class="flex items-center gap-2 text-slate-300 pt-1">
+                <input id="tInsecure" type="checkbox" class="rounded bg-slate-800 border-slate-600" /> Allow Insecure (skip cert check)
+              </label>
+              <button type="submit" class="w-full py-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold">Save Template</button>
+            </form>
+          </div>
+
+          <div class="panel-card rounded-xl p-5 lg:col-span-2">
+            <h3 class="text-sm font-bold text-white mb-3">Saved Templates</h3>
+            <div id="templatesList" class="space-y-2.5"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: LOGS & PORTS ==================== -->
+      <section id="tab-logs" class="tab-section hidden space-y-5">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <!-- Live Logs -->
+          <div class="panel-card rounded-xl p-5 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-bold text-white">System Logs</h3>
+              <div class="flex items-center gap-2">
+                <select id="logSource" onchange="loadLogs()" class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white">
+                  <option value="xray-error">Xray Error Log</option>
+                  <option value="xray-access">Xray Access Log</option>
+                  <option value="panel">Panel Service Log</option>
+                </select>
+                <button onclick="loadLogs()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-cyan-300 border border-slate-700">Refresh</button>
+              </div>
+            </div>
+            <pre id="logOutput" class="h-96 overflow-auto p-3 rounded-lg bg-[#050810] border border-slate-800 text-[11px] font-mono text-slate-300 whitespace-pre-wrap">Loading...</pre>
+          </div>
+
+          <!-- Open Listening Ports -->
+          <div class="panel-card rounded-xl p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-sm font-bold text-white">Active Server Ports</h3>
+                <p class="text-[11px] text-slate-400">Instantly inspect which process owns any port (e.g. port 119)</p>
+              </div>
+              <button onclick="loadPorts()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-cyan-300 border border-slate-700">Scan Ports</button>
+            </div>
+            <div class="h-96 overflow-auto">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-900 text-slate-400 uppercase sticky top-0">
+                  <tr>
+                    <th class="px-3 py-2">Port</th>
+                    <th class="px-3 py-2">Proto</th>
+                    <th class="px-3 py-2">Bind Address</th>
+                    <th class="px-3 py-2">Process (PID)</th>
+                  </tr>
+                </thead>
+                <tbody id="portsTbody" class="divide-y divide-slate-800/70 font-mono"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: SETTINGS ==================== -->
+      <section id="tab-settings" class="tab-section hidden space-y-5 max-w-3xl">
+        <div>
+          <h2 class="text-lg font-bold text-white">Panel Settings &amp; Backup</h2>
+          <p class="text-xs text-slate-400">Configure domains, admin login credentials, and database backups</p>
+        </div>
+
+        <form onsubmit="saveSettings(event)" class="panel-card rounded-xl p-5 space-y-4 text-sm">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="text-xs text-slate-400">Direct Domain (Grey Cloud)</label>
+              <input id="setDirectDomain" type="text" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+            </div>
+            <div>
+              <label class="text-xs text-slate-400">CDN Domain (Orange Cloud)</label>
+              <input id="setCdnDomain" type="text" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+            </div>
+          </div>
+          <div>
+            <label class="text-xs text-slate-400">Custom Subscription Base URL (optional, e.g. https://vpn.jnext.me:2053)</label>
+            <input id="setSubUrl" type="text" placeholder="Leave blank to use current panel URL" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-800">
+            <div>
+              <label class="text-xs text-slate-400">New Admin Username</label>
+              <input id="setAdminUser" type="text" placeholder="Leave blank to keep current" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+            </div>
+            <div>
+              <label class="text-xs text-slate-400">New Admin Password</label>
+              <input id="setAdminPass" type="password" placeholder="Leave blank to keep current" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+            </div>
+          </div>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-xs font-semibold">
+            Save Settings
+          </button>
+        </form>
+
+        <div class="panel-card rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 class="text-sm font-bold text-white">Backup &amp; Restore Database</h3>
+            <p class="text-xs text-slate-400 mt-0.5">Export or restore all inbounds, clients, traffic, SSH accounts &amp; settings</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <a href="/api/backup" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Download Backup (.db)</a>
+            <label class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 cursor-pointer">
+              Restore DB
+              <input type="file" accept=".db" class="hidden" onchange="restoreBackup(this)" />
+            </label>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ==================== MODAL: ADD INBOUND ==================== -->
+  <div id="inboundModal" class="modal-backdrop fixed inset-0 z-50 hidden flex items-center justify-center p-4">
+    <div class="panel-card w-full max-w-2xl rounded-2xl p-6 max-h-[92vh] overflow-y-auto shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+        <h3 class="text-base font-bold text-white">Add New Inbound</h3>
+        <button onclick="closeModal('inboundModal')" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+
+      <!-- Quick Presets -->
+      <div class="mb-4">
+        <div class="text-[11px] uppercase text-slate-400 font-semibold mb-2">1-Click Speed &amp; ISP Presets</div>
+        <div class="flex flex-wrap gap-2 text-xs">
+          <button type="button" onclick="applyInboundPreset('vless-reality')" class="px-2.5 py-1.5 rounded-lg bg-purple-500/20 text-purple-300 border border-purple-500/30 hover:bg-purple-500/30">⚡ VLESS Reality (Fastest)</button>
+          <button type="button" onclick="applyInboundPreset('vless-cf')" class="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/30">☁️ VLESS WS+TLS (CF 2096)</button>
+          <button type="button" onclick="applyInboundPreset('vmess-cf')" class="px-2.5 py-1.5 rounded-lg bg-blue-500/20 text-blue-300 border border-blue-500/30 hover:bg-blue-500/30">☁️ VMess WS+TLS (CF 8443)</button>
+          <button type="button" onclick="applyInboundPreset('trojan-tls')" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30">🛡️ Trojan TLS (2083)</button>
+          <button type="button" onclick="applyInboundPreset('ss-2022')" class="px-2.5 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:bg-amber-500/30">🚀 Shadowsocks 2022</button>
+        </div>
+      </div>
+
+      <form id="inboundForm" onsubmit="createInbound(event)" class="space-y-4 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="text-slate-400">Remark / Label</label>
+            <input id="ibRemark" required placeholder="e.g. VLESS-CF-2096" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+          </div>
+          <div>
+            <label class="text-slate-400">Protocol</label>
+            <select id="ibProtocol" onchange="updateInboundFormFields()" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white">
+              <option value="vless">VLESS</option>
+              <option value="vmess">VMess</option>
+              <option value="trojan">Trojan</option>
+              <option value="shadowsocks">Shadowsocks 2022 / AEAD</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-slate-400">Listen Port</label>
+            <input id="ibPort" type="number" min="1" max="65535" required placeholder="2096"
+              oninput="debounceCheckPort(this.value, 'ibPortHint')"
+              class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+            <div id="ibPortHint" class="mt-1 text-[11px] min-h-[14px]"></div>
+          </div>
+        </div>
+
+        <!-- Transport & Security (hidden for Shadowsocks) -->
+        <div id="ibTransportBlock" class="space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="text-slate-400">Network Transport</label>
+              <select id="ibNetwork" onchange="updateInboundFormFields()" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white">
+                <option value="ws">WebSocket (WS - Cloudflare Ready)</option>
+                <option value="tcp">TCP (Direct / Reality Vision)</option>
+                <option value="grpc">gRPC (Low Latency)</option>
+                <option value="xhttp">XHTTP (Next-Gen SplitHTTP)</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-slate-400">Security / TLS</label>
+              <select id="ibSecurity" onchange="updateInboundFormFields()" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white">
+                <option value="tls">TLS (Uses Active SSL Cert)</option>
+                <option value="reality">REALITY (No Cert Needed — Fastest!)</option>
+                <option value="none">None (Plain HTTP / Port 80, 8080)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="ibWsBlock" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="text-slate-400">WS / XHTTP Path</label>
+              <input id="ibWsPath" value="/" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+            </div>
+            <div>
+              <label class="text-slate-400">WS Host Header (optional)</label>
+              <input id="ibWsHost" placeholder="Leave blank to accept any Host" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+            </div>
+          </div>
+
+          <div id="ibGrpcBlock" class="hidden">
+            <label class="text-slate-400">gRPC Service Name</label>
+            <input id="ibGrpcService" value="jnext-grpc" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+          </div>
+
+          <div id="ibTlsBlock">
+            <label class="text-slate-400">Default TLS SNI</label>
+            <input id="ibSni" placeholder="vpn.jnext.me or ap.jnext.me" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+          </div>
+
+          <!-- REALITY Settings -->
+          <div id="ibRealityBlock" class="hidden p-3.5 rounded-xl bg-purple-950/30 border border-purple-500/30 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold text-purple-300">REALITY XTLS-Vision Configuration</span>
+              <button type="button" onclick="genRealityKeys()" class="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-semibold">Generate X25519 Keys</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="text-slate-400">Target Dest</label>
+                <input id="ibRealityDest" value="www.microsoft.com:443" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label class="text-slate-400">Server Names (SNI)</label>
+                <input id="ibRealitySni" value="www.microsoft.com" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label class="text-slate-400">Private Key</label>
+                <input id="ibRealityPriv" placeholder="Auto-generated if empty" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono" />
+              </div>
+              <div>
+                <label class="text-slate-400">Public Key</label>
+                <input id="ibRealityPub" placeholder="Auto-generated if empty" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono" />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="text-slate-400">Short ID</label>
+                <input id="ibRealitySid" placeholder="Auto-generated hex" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Shadowsocks Settings -->
+        <div id="ibSsBlock" class="hidden p-3.5 rounded-xl bg-amber-950/25 border border-amber-500/30 space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="text-slate-400">Encryption Method</label>
+              <select id="ibSsMethod" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white">
+                <option value="2022-blake3-aes-128-gcm">2022-blake3-aes-128-gcm (Fastest)</option>
+                <option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm</option>
+                <option value="aes-256-gcm">aes-256-gcm (Legacy AEAD)</option>
+                <option value="chacha20-ietf-poly1305">chacha20-ietf-poly1305</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-slate-400">Server Key (auto-generated if blank)</label>
+              <input id="ibSsKey" placeholder="Leave blank to auto-generate" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono" />
+            </div>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <button type="button" onclick="closeModal('inboundModal')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300">Cancel</button>
+          <button id="ibSubmitBtn" type="submit" class="px-5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-semibold">Create Inbound</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ADD CLIENT ==================== -->
+  <div id="clientModal" class="modal-backdrop fixed inset-0 z-50 hidden flex items-center justify-center p-4">
+    <div class="panel-card w-full max-w-md rounded-2xl p-6 shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+        <h3 class="text-base font-bold text-white">Add VPN Client</h3>
+        <button onclick="closeModal('clientModal')" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form onsubmit="createClient(event)" class="space-y-3 text-xs">
+        <div>
+          <label class="text-slate-400">Target Inbound</label>
+          <select id="clInbound" required class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white"></select>
+        </div>
+        <div>
+          <label class="text-slate-400">Client Name / Email (Unique)</label>
+          <input id="clEmail" required placeholder="e.g. kamal_mobitel_01" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="text-slate-400">Data Limit (GB, 0=Unlimited)</label>
+            <input id="clLimit" type="number" step="0.5" min="0" value="100" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+          </div>
+          <div>
+            <label class="text-slate-400">Validity (Days, 0=Never)</label>
+            <input id="clDays" type="number" min="0" value="30" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+          </div>
+        </div>
+        <div>
+          <label class="text-slate-400">Custom UUID / Password (leave blank to auto-generate)</label>
+          <input id="clUuid" placeholder="Auto-generated" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono" />
+        </div>
+        <div>
+          <label class="text-slate-400">Note (optional)</label>
+          <input id="clNote" placeholder="e.g. Paid 500 LKR" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <button type="button" onclick="closeModal('clientModal')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300">Cancel</button>
+          <button type="submit" class="px-5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-semibold">Create Client</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CLIENT LINK & QR ==================== -->
+  <div id="linkModal" class="modal-backdrop fixed inset-0 z-50 hidden flex items-center justify-center p-4">
+    <div class="panel-card w-full max-w-lg rounded-2xl p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <h3 id="linkModalTitle" class="text-base font-bold text-white">Client Config &amp; QR</h3>
+        <button onclick="closeModal('linkModal')" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div>
+        <label class="text-xs text-slate-400">Apply ISP / CDN Template</label>
+        <select id="linkTemplateSelect" onchange="refreshClientModalLink()" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"></select>
+      </div>
+      <div class="flex justify-center py-2">
+        <div id="modalQr" class="p-3 bg-white rounded-xl"></div>
+      </div>
+      <div>
+        <label class="text-xs text-slate-400">Config URI</label>
+        <textarea id="modalUriText" rows="3" readonly class="w-full mt-1 p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-cyan-300"></textarea>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button onclick="copyFromId('modalUriText', 'Config link copied!')" class="py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold">Copy Config Link</button>
+        <button onclick="copySubUrl()" class="py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold">Copy Customer Usage Link</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CREATE SSH USER ==================== -->
+  <div id="sshUserModal" class="modal-backdrop fixed inset-0 z-50 hidden flex items-center justify-center p-4">
+    <div class="panel-card w-full max-w-md rounded-2xl p-6 shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+        <h3 class="text-base font-bold text-white">Create SSH Account</h3>
+        <button onclick="closeModal('sshUserModal')" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form onsubmit="createSshUser(event)" class="space-y-3 text-xs">
+        <div>
+          <label class="text-slate-400">Username (3-24 chars, letters/numbers)</label>
+          <input id="sshUName" required pattern="[a-zA-Z0-9_-]{3,24}" placeholder="jnext_user1" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+        </div>
+        <div>
+          <label class="text-slate-400">Password</label>
+          <input id="sshUPass" required placeholder="Strong password" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="text-slate-400">Max Logins</label>
+            <input id="sshUMax" type="number" min="1" value="2" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+          </div>
+          <div>
+            <label class="text-slate-400">Expiry Date</label>
+            <input id="sshUExp" type="date" class="w-full mt-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <button type="button" onclick="closeModal('sshUserModal')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300">Cancel</button>
+          <button type="submit" class="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold">Create Account</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ONLINE IPS ==================== -->
+  <div id="ipModal" class="modal-backdrop fixed inset-0 z-50 hidden flex items-center justify-center p-4">
+    <div class="panel-card w-full max-w-md rounded-2xl p-6 shadow-2xl space-y-3">
+      <div class="flex items-center justify-between pb-2 border-b border-slate-800">
+        <h3 id="ipModalTitle" class="text-sm font-bold text-white">Active Client IPs</h3>
+        <button onclick="closeModal('ipModal')" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div id="ipModalBody" class="space-y-2 text-xs"></div>
+    </div>
+  </div>
+
+<script>
+  // ==================== STATE ====================
+  let currentTab = 'overview';
+  let inboundsCache = [];
+  let clientsCache = [];
+  let templatesCache = [];
+  let settingsCache = {};
+  let activeLinkClientId = null;
+  let activeLinkSubToken = '';
+  let netChart = null;
+  let portCheckTimer = null;
+
+  // ==================== UTILITIES ====================
+  function fmtBytes(b) {
+    if (!b || b <= 0) return '0 B';
+    const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const i = Math.min(u.length - 1, Math.floor(Math.log(b) / Math.log(1024)));
+    return (b / Math.pow(1024, i)).toFixed(i >= 2 ? 2 : 1) + ' ' + u[i];
+  }
+  function fmtSpeed(bps) {
+    return fmtBytes(bps) + '/s';
+  }
+  function fmtUptime(sec) {
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return `${d}d ${h}h ${m}m`;
+  }
+  function escHtml(s) {
+    return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  }
+
+  function showToast(msg, type = 'success') {
+    const el = document.createElement('div');
+    const colors = type === 'error'
+      ? 'bg-rose-950/95 border-rose-500/50 text-rose-200'
+      : 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200';
+    el.className = `px-4 py-3 rounded-xl border text-xs font-medium shadow-xl transition-all ${colors}`;
+    el.textContent = msg;
+    document.getElementById('toastContainer').appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 3800);
+  }
+
+  async function api(url, opts = {}) {
+    const res = await fetch(url, opts);
+    if (res.status === 401) { window.location.href = '/login'; throw new Error('Session expired'); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
+    return data;
+  }
+
+  function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
+  function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+  function toggleMobileSidebar(show) {
+    const sb = document.getElementById('sidebar');
+    const ov = document.getElementById('mobileOverlay');
+    if (show) { sb.classList.remove('-translate-x-full'); ov.classList.remove('hidden'); }
+    else { sb.classList.add('-translate-x-full'); ov.classList.add('hidden'); }
+  }
+
+  // ==================== NAVIGATION ====================
+  function switchTab(tab) {
+    currentTab = tab;
+    document.querySelectorAll('.tab-section').forEach(s => s.classList.add('hidden'));
+    document.getElementById('tab-' + tab).classList.remove('hidden');
+    document.querySelectorAll('.nav-item').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === tab);
+    });
+    toggleMobileSidebar(false);
+
+    if (tab === 'overview') loadStats();
+    if (tab === 'inbounds') loadInbounds();
+    if (tab === 'clients') { loadInbounds().then(loadClients); loadTemplates(); }
+    if (tab === 'ssh') loadSsh();
+    if (tab === 'ssl') loadSsl();
+    if (tab === 'templates') loadTemplates();
+    if (tab === 'logs') { loadLogs(); loadPorts(); }
+    if (tab === 'settings') loadSettings();
+  }
+
+  function handleGlobalSearch(q) {
+    if (q.trim() && currentTab !== 'clients') switchTab('clients');
+    renderClientsTable();
+  }
+
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      document.getElementById('globalSearch').focus();
+    }
+  });
+
+  async function logout() {
+    await fetch('/api/logout', { method: 'POST' });
+    window.location.href = '/login';
+  }
+
+  // ==================== OVERVIEW & CHART ====================
+  function initChart() {
+    const ctx = document.getElementById('netChart').getContext('2d');
+    const gUp = ctx.createLinearGradient(0, 0, 0, 220);
+    gUp.addColorStop(0, 'rgba(56, 189, 248, 0.35)');
+    gUp.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+    const gDown = ctx.createLinearGradient(0, 0, 0, 220);
+    gDown.addColorStop(0, 'rgba(168, 85, 247, 0.30)');
+    gDown.addColorStop(1, 'rgba(168, 85, 247, 0.0)');
+
+    netChart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          { label: 'Upload (KB/s)', data: [], borderColor: '#38bdf8', backgroundColor: gUp, fill: true, tension: 0.35, pointRadius: 0, borderWidth: 2 },
+          { label: 'Download (KB/s)', data: [], borderColor: '#a855f7', backgroundColor: gDown, fill: true, tension: 0.35, pointRadius: 0, borderWidth: 2 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { display: false },
+          y: {
+            beginAtZero: true,
+            grid: { color: 'rgba(148,163,184,0.08)' },
+            ticks: { color: '#64748b', font: { size: 10 }, callback: v => v + ' KB/s' }
+          }
+        }
+      }
+    });
+  }
+
+  function setServiceBadge(id, name, active) {
+    const el = document.getElementById(id);
+    if (active) {
+      el.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+      el.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> ${name}`;
+    } else {
+      el.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30';
+      el.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-400"></span> ${name}`;
+    }
+  }
+
+  async function loadStats() {
+    try {
+      const d = await api('/api/system/stats');
+      setServiceBadge('badgeXray', 'Xray', d.services.xray);
+      setServiceBadge('badgeStunnel', 'Stunnel', d.services.stunnel4);
+      document.getElementById('badgeBbr').textContent = d.bbr_enabled ? 'TCP BBR: ON' : 'TCP BBR: OFF';
+
+      document.getElementById('cpuPct').textContent = d.cpu.percent;
+      document.getElementById('cpuCores').textContent = `${d.cpu.cores} Cores`;
+      document.getElementById('cpuLoad').textContent = `Load: ${d.cpu.load.join(', ')}`;
+      document.getElementById('cpuBar').style.width = d.cpu.percent + '%';
+
+      document.getElementById('ramPct').textContent = d.ram.percent;
+      document.getElementById('ramInfo').textContent = `${fmtBytes(d.ram.used)} / ${fmtBytes(d.ram.total)}`;
+      document.getElementById('ramBar').style.width = d.ram.percent + '%';
+
+      document.getElementById('swapPct').textContent = d.swap.percent;
+      document.getElementById('swapInfo').textContent = `${fmtBytes(d.swap.used)} / ${fmtBytes(d.swap.total)}`;
+      document.getElementById('swapBar').style.width = d.swap.percent + '%';
+
+      document.getElementById('diskPct').textContent = d.disk.percent;
+      document.getElementById('diskInfo').textContent = `${fmtBytes(d.disk.used)} / ${fmtBytes(d.disk.total)}`;
+      document.getElementById('diskFree').textContent = `Free: ${fmtBytes(d.disk.free)}`;
+      document.getElementById('diskBar').style.width = d.disk.percent + '%';
+
+      document.getElementById('netUpSpeed').textContent = fmtSpeed(d.network.up_speed);
+      document.getElementById('netDownSpeed').textContent = fmtSpeed(d.network.down_speed);
+      document.getElementById('netTotalSent').textContent = fmtBytes(d.network.total_sent);
+      document.getElementById('netTotalRecv').textContent = fmtBytes(d.network.total_recv);
+      document.getElementById('sysUptime').textContent = fmtUptime(d.uptime);
+
+      document.getElementById('sockTotal').textContent = d.sockets.total;
+      document.getElementById('sockTcp').textContent = d.sockets.tcp;
+      document.getElementById('sockUdp').textContent = d.sockets.udp;
+
+      const s = d.summary;
+      document.getElementById('sumOnlineXray').textContent = s.online_xray_clients;
+      document.getElementById('sumOnlineSsh').textContent = s.online_ssh_users;
+      document.getElementById('sumCounts').textContent = `${s.inbounds} / ${s.clients} / ${s.ssh_users}`;
+      document.getElementById('sumClientTraffic').textContent = fmtBytes(s.total_client_up + s.total_client_down);
+      document.getElementById('sumIp').textContent = s.server_ip;
+      document.getElementById('sumDirectDom').textContent = s.direct_domain;
+      document.getElementById('sumCdnDom').textContent = s.cdn_domain;
+
+      if (netChart && d.history) {
+        netChart.data.labels = d.history.map(h => new Date(h.ts * 1000).toLocaleTimeString());
+        netChart.data.datasets[0].data = d.history.map(h => +(h.up_speed / 1024).toFixed(1));
+        netChart.data.datasets[1].data = d.history.map(h => +(h.down_speed / 1024).toFixed(1));
+        netChart.update();
+      }
+    } catch (e) {}
+  }
+
+  async function serviceAction(name, action) {
+    try {
+      const r = await api(`/api/system/service/${name}/${action}`, { method: 'POST' });
+      showToast(r.message);
+      loadStats();
+    } catch (e) { showToast(e.message, 'error'); }
+  }
+
+  // ==================== PORT CHECKER ====================
+  function debounceCheckPort(port, hintId) {
+    clearTimeout(portCheckTimer);
+    const el = document.getElementById(hintId);
+    if (!port) { el.textContent = ''; return; }
+    el.innerHTML = '<span class="text-slate-400">Checking port...</span>';
+    portCheckTimer = setTimeout(async () => {
+      try {
+        const r = await api(`/api/system/check-port/${parseInt(port)}`);
+        if (r.available) {
+          el.innerHTML = `<span class="text-emerald-400">✓ ${escHtml(r.reason)}</span>`;
+        } else {
+          el.innerHTML = `<span class="text-rose-400">✕ ${escHtml(r.reason)}</span>`;
+        }
+      } catch (e) { el.textContent = ''; }
+    }, 300);
+  }
+
+  // ==================== INBOUNDS ====================
+  async function loadInbounds() {
+    try {
+      const data = await api('/api/inbounds');
+      inboundsCache = data.inbounds;
+      const tbody = document.getElementById('inboundsTbody');
+      const filterSel = document.getElementById('clientInboundFilter');
+      const curFilter = filterSel.value;
+      filterSel.innerHTML = '<option value="">All Inbounds</option>' +
+        inboundsCache.map(i => `<option value="${i.id}">${escHtml(i.remark)} (${i.protocol.toUpperCase()}:${i.port})</option>`).join('');
+      filterSel.value = curFilter;
+
+      if (!inboundsCache.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-10 text-center text-slate-500">No inbounds yet. Click <b>Add Inbound</b> to create VLESS, VMess, Trojan or Shadowsocks.</td></tr>`;
+        return;
+      }
+
+      const protoBadge = {
+        vless: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
+        vmess: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
+        trojan: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        shadowsocks: 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+      };
+
+      tbody.innerHTML = inboundsCache.map(ib => `
+        <tr class="hover:bg-slate-800/30 transition">
+          <td class="px-4 py-3">
+            <button onclick="toggleInbound(${ib.id})" class="px-2.5 py-1 rounded-full text-[11px] font-semibold border ${ib.enable ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-400 border-slate-700'}">
+              ${ib.enable ? 'Active' : 'Paused'}
+            </button>
+          </td>
+          <td class="px-4 py-3 font-semibold text-white">${escHtml(ib.remark)}</td>
+          <td class="px-4 py-3">
+            <span class="px-2 py-0.5 rounded text-[11px] font-bold uppercase border ${protoBadge[ib.protocol] || ''}">${escHtml(ib.protocol)}</span>
+          </td>
+          <td class="px-4 py-3 font-mono text-cyan-300 font-semibold">${ib.port}</td>
+          <td class="px-4 py-3 text-xs text-slate-300">
+            ${ib.protocol === 'shadowsocks' ? escHtml(ib.ss_method) : `${ib.network.toUpperCase()} + ${ib.security.toUpperCase()}`}
+          </td>
+          <td class="px-4 py-3">
+            <button onclick="filterClientsByInbound(${ib.id})" class="px-2.5 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-cyan-300 font-semibold">${ib.client_count} users</button>
+          </td>
+          <td class="px-4 py-3 text-xs text-slate-300 font-mono">↑ ${fmtBytes(ib.up)} / ↓ ${fmtBytes(ib.down)}</td>
+          <td class="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+            <button onclick="openClientModal(${ib.id})" class="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 text-xs font-medium">+ Client</button>
+            <button onclick="deleteInbound(${ib.id}, '${escHtml(ib.remark)}')" class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-medium">Delete</button>
+          </td>
+        </tr>
+      `).join('');
+    } catch (e) { showToast(e.message, 'error'); }
+  }
+
+  function openInboundModal() {
+    document.getElementById('inboundForm').reset();
+    document.getElementById('ibPortHint').textContent = '';
+    updateInboundFormFields();
+    openModal('inboundModal');
+  }
+
+  function updateInboundFormFields() {
+    const proto = document.getElementById('ibProtocol').value;
+    const net = document.getElementById('ibNetwork').value;
+    const sec = document.getElementById('ibSecurity').value;
+    document.getElementById('ibTransportBlock').classList.toggle('hidden', proto === 'shadowsocks');
+    document.getElementById('ibSsBlock').classList.toggle('hidden', proto !== 'shadowsocks');
+    document.getElementById('ibWsBlock').classList.toggle('hidden', !(net === 'ws' || net === 'xhttp'));
+    document.getElementById('ibGrpcBlock').classList.toggle('hidden', net !== 'grpc');
+    document.getElementById('ibTlsBlock').classList.toggle('hidden', sec !== 'tls');
+    document.getElementById('ibRealityBlock').classList.toggle('hidden', sec !== 'reality');
+  }
+
+  async function applyInboundPreset(preset) {
+    if (preset === 'vless-reality') {
+      document.getElementById('ibRemark').value = 'VLESS-Reality-Ultra';
+      document.getElementById('ibProtocol').value = 'vless';
+      document.getElementById('ibPort').value = 443;
+      document.getElementById('ibNetwork').value = 'tcp';
+      document.getElementById('ibSecurity').value = 'reality';
+      updateInboundFormFields();
+      await genRealityKeys();
+    } else if (preset === 'vless-cf') {
+      document.getElementById('ibRemark').value = 'VLESS-CF-2096';
+      document.getElementById('ibProtocol').value = 'vless';
+      document.getElementById('ibPort').value = 2096;
+      document.getElementById('ibNetwork').value = 'ws';
+      document.getElementById('ibSecurity').value = 'tls';
+      document.getElementById('ibWsPath').value = '/';
+      document.getElementById('ibSni').value = 'ap.jnext.me';
+      updateInboundFormFields();
+    } else if (preset === 'vmess-cf') {
+      document.getElementById('ibRemark').value = 'VMess-CF-8443';
+      document.getElementById('ibProtocol').value = 'vmess';
+      document.getElementById('ibPort').value = 8443;
+      document.getElementById('ibNetwork').value = 'ws';
+      document.getElementById('ibSecurity').value = 'tls';
+      document.getElementById('ibWsPath').value = '/vmess';
+      document.getElementById('ibSni').value = 'ap.jnext.me';
+      updateInboundFormFields();
+    } else if (preset === 'trojan-tls') {
+      document.getElementById('ibRemark').value = 'Trojan-TLS-2083';
+      document.getElementById('ibProtocol').value = 'trojan';
+      document.getElementById('ibPort').value = 2083;
+      document.getElementById('ibNetwork').value = 'ws';
+      document.getElementById('ibSecurity').value = 'tls';
+      document.getElementById('ibWsPath').value = '/trojan';
+      document.getElementById('ibSni').value = 'vpn.jnext.me';
+      updateInboundFormFields();
+    } else if (preset === 'ss-2022') {
+      document.getElementById('ibRemark').value = 'SS2022-Fast-9443';
+      document.getElementById('ibProtocol').value = 'shadowsocks';
+      document.getElementById('ibPort').value = 9443;
+      updateInboundFormFields();
+    }
+    debounceCheckPort(document.getElementById('ibPort').value, 'ibPortHint');
+  }
+
+  async function genRealityKeys() {
+    try {
+      const k = await api('/api/inbounds/reality-keygen');
+      document.getElementById('ibRealityPriv').value = k.private_key;
+      document.getElementById('ibRealityPub').value = k.public_key;
+      document.getElementById('ibRealitySid').value = k.short_id;
+      showToast('REALITY X25519 keys generated!');
+    } catch (e) { showToast(e.message, 'error'); }
+  }
+
+  async function createInbound(e) {
+    e.preventDefault();
+    const btn = document.getElementById('ibSubmitBtn');
+    btn.disabled = true; btn.textContent = 'Validating Xray...';
+    try {
+      const payload = {
+        remark: document.getElementById('ibRemark').value,
+        protocol: document.getElementById('ibProtocol').value,
+        port: parseInt(document.getElementById('ibPort').value),
+        network: document.getElementById('ibNetwork').value,
+        security: document.getElementById('ibSecurity').value,
+        ws_path: document.getElementById('ibWsPath').value,
+        ws_host: document.getElementById('ibWsHost').value,
+        grpc_service: document.getElementById('ibGrpcService').value,
+        sni: document.getElementById('ibSni').value,
+        reality_dest: document.getElementById('ibRealityDest').value,
+        reality_sni: document.getElementById('ibRealitySni').value,
+        reality_privkey: document.getElementById('ibRealityPriv').value,
+        reality_pubkey: document.getElementById('ibRealityPub').value,
+        reality_shortid: document.getElementById('ibRealitySid').value,
+        ss_method: document.getElementById('ibSsMethod').value,
+        ss_server_key: document.getElementById('ibSsKey').value,
+        enable: true
+      };
+      const r = await api('/api/inbounds', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+      });
+      showToast(r.message);
+      closeModal('inboundModal');
+      loadInbounds();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Create Inbound';
+    }
+  }
+
+  async function toggleInbound(id) {
+    try { await api(`/api/inbounds/${id}/toggle`, { method: 'PUT' }); loadInbounds(); }
+    catch (e) { showToast(e.message, 'error'); }
+  }
+
+  async function deleteInbound(id, name) {
+    if (!confirm(`Delete inbound "${name}" and all its clients?`)) return;
+    try {
+      const r = await api(`/api/inbounds/${id}`, { method: 'DELETE' });
+      showToast(r.message);
+      loadInbounds();
+    } catch (e) { showToast(e.message, 'error'); }
+  }
+
+  function filterClientsByInbound(id) {
+    document.getElementById('clientInboundFilter').value = String(id);
+    switchTab('clients');
+  }
+
+  // ==================== CLIENTS ====================
+  async function loadClients() {
+    try {
+      const data = await api('/api/clients');
+      clientsCache = data.clients;
+      renderClientsTable();
+    } catch (e) { showToast(e.message, 'error'); }
+  }
+
+  function renderClientsTable() {
+    const tbody = document.getElementById('clientsTbody');
+    const ibFilter = document.getElementById('clientInboundFilter').value;
+    const q = document.getElementById('globalSearch').value.trim().toLowerCase();
+
+    const filtered = clientsCache.filter(c => {
+      if (ibFilter && String(c.inbound_id) !== ibFilter) return false;
+      if (q && !c.email.toLowerCase().includes(q) && !(c.note || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-10 text-center text-slate-500">No clients found.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(c => {
+      const used = (c.up || 0) + (c.down || 0);
+      const limitBytes = c.limit_gb > 0 ? c.limit_gb * 1073741824 : 0;
+      const pct = limitBytes > 0 ? Math.min(100, (used / limitBytes) * 100) : 0;
+      const expired = c.expiry_time > 0 && Date.now() > c.expiry_time;
+      let expText = 'Unlimited';
+      if (c.expiry_time > 0) {
+        const days = Math.ceil((c.expiry_time - Date.now()) / 86400000);
+        expText = expired ? `<span class="text-rose-400 font-semibold">Expired</span>` : `${new Date(c.expiry_time).toISOString().slice(0,10)} <span class="text-slate-400">(${days}d)</span>`;
+      }
+
+      const onlineBadge = c.online
+        ? `<button onclick="showOnlineIps(${c.id})" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25">
+             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Online (${c.online_ips.length} IP)
+           </button>`
+        : `<span class="text-xs text-slate-500">Offline</span>`;
+
+      return `
+        <tr class="hover:bg-slate-800/30 transition">
+          <td class="px-4 py-3">
+            <div class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full ${c.enable && !expired ? 'bg-cyan-400' : 'bg-rose-500'}"></span>
+              <div>
+                <div class="font-semibold text-white">${escHtml(c.email)}</div>
+                ${c.note ? `<div class="text-[11px] text-slate-400">${escHtml(c.note)}</div>` : ''}
+              </div>
+            </div>
+          </td>
+          <td class="px-4 py-3 text-xs">
+            <div class="text-slate-200 font-medium">${escHtml(c.inbound_remark)}</div>
+            <div class="text-[11px] text-slate-400 uppercase">${escHtml(c.protocol)} • :${c.port}</div>
+          </td>
+          <td class="px-4 py-3">${onlineBadge}</td>
+          <td class="px-4 py-3 min-w-[170px]">
+            <div class="flex justify-between text-[11px] mb-1">
+              <span class="text-cyan-300 font-mono">${fmtBytes(used)}</span>
+              <span class="text-slate-400">${c.limit_gb > 0 ? c.limit_gb + ' GB' : '∞'}</span>
+            </div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div class="h-full ${pct > 90 ? 'bg-rose-500' : 'bg-gradient-to-r from-cyan-400 to-purple-500'}" style="width:${limitBytes > 0 ? pct : 8}%"></div>
+            </div>
+          </td>
+          <td class="px-4 py-3 text-xs">${expText}</td>
+          <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">
+            <button onclick="openLinkModal(${c.id})" class="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 text-xs font-medium">QR / Link</button>
+            <button onclick="resetClient(${c.id})" class="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-xs">Reset</button>
+            <button onclick="toggleClient(${c.id})" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs">${c.enable ? 'Disable' : 'Enable'}</button>
+            <button onclick="deleteClient(${c.id}, '${escHtml(c.email)}')" class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs">Del</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function openClientModal(preselectInboundId = null) {
+    if (!inboundsCache.length) {
+      showToast('Create an Inbound first before adding clients!', 'error');
+      return;
+    }
+    const sel = document.getElementById('clInbound');
+    sel.innerHTML = inboundsCache.map(i => `<option value="${i.id}">${escHtml(i.remark)} (${i.protocol.toUpperCase()}:${i.port})</option>`).join('');
+    if (preselectInboundId) sel.value = String(preselectInboundId);
+    document.getElementById('clEmail').value = '';
+    document.getElementById('clUuid').value = '';
+    document.getElementById('clNote').value = '';
+    openModal('clientModal');
+  }
+
+  async function createClient(e) {
+    e.preventDefault();
+    try {
+      const r = await api('/api/clients', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          inbound_id: parseInt(document.getElementById('clInbound').value),
+          email: document.getElementById('clEmail').value,
+          limit_gb: parseFloat(document.getElementById('clLimit').value || 0),
+          expiry_days: parseInt(document.getElementById('clDays').value || 0),
+          uuid: document.getElementById('clUuid').value,
+          note: document.getElementById('clNote').value,
+          enable: true
+        })
+      });
+      showToast(r.message);
+      closeModal('clientModal');
+      loadClients();
+      loadInbounds();
+    } catch (err) { showToast(err.message, 'error'); }
+  }
+
+  async function resetClient(id) {
+    if (!confirm('Reset data usage to 0 for this client?')) return;
+    try { const r = await api(`/api/clients/${id}/reset`, { method: 'POST' }); showToast(r.message); loadClients(); }
+    catch (e) { showToast(e.message, 'error'); }
+  }
+
+  async function toggleClient(id) {
+    const c = clientsCache.find(x => x.id === id);
+    if (!c) return;
+    try {
+      await api(`/api/clients/${id}`, {
+        method: 'PUT', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ limit_gb: c.limit_gb, ip_limit: c.ip_limit, note: c.note, enable: !c.enable })
+      });
+      loadClients();
+    } catch (e) { showToast(e.message, 'error'); }
+  }
+
+  async function deleteClient(id, name) {
+    if (!confirm(`Delete client "${name}"?`)) return;
+    try { const r = await api(`/api/clients/${id}`, { method: 'DELETE' }); showToast(r.message); loadClients(); loadInbounds(); }
+    catch (e) { showToast(e.message, 'error'); }
+  }
+
+  function showOnlineIps(clientId) {
+    const c = clientsCache.find(x => x.id === clientId);
+    if (!c) return;
+    document.getElementById('ipModalTitle').textContent = `Active IPs — ${c.email}`;
+    const body = document.getElementById('ipModalBody');
+    if (!c.online_ips || !c.online_ips.length) {
+      body.innerHTML = '<div class="text-slate-400">No active connections in the last 60 seconds.</div>';
+    } else {
+      body.innerHTML = c.online_ips.map(item => `
+        <div class="flex items-center justify-between p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+          <span class="font-mono text-cyan-300 font-semibold">${escHtml(item.ip)}</span>
+          <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${item.is_cf ? 'bg-orange-500/20 text-orange-300' : 'bg-emerald-500/20 text-emerald-300'}">
+            ${item.is_cf ? 'Cloudflare CDN Edge' : 'Direct Client IP'}
+          </span>
+        </div>
+      `).join('');
+    }
+    openModal('ipModal');
+  }
+
+  async function openLinkModal(clientId) {
+    const c = clientsCache.find(x => x.id === clientId);
+    if (!c) return;
+    activeLinkClientId = clientId;
+    activeLinkSubToken = c.sub_token;
+    document.getElementById('linkModalTitle').textContent = `Config & QR — ${c.email}`;
+    const sel = document.getElementById('linkTemplateSelect');
+    sel.innerHTML = '<option value="">Default Inbound Config</option>' +
+      templatesCache.map(t => `<option value="${t.id}">${escHtml(t.name)} (${escHtml(t.address)})</option>`).join('');
+    openModal('linkModal');
+    await refreshClientModalLink();
+  }
+
+  async function refreshClientModalLink() {
+    const tid = document.getElementById('linkTemplateSelect').value;
+    const url = tid ? `/api/clients/${activeLinkClientId}/link?template_id=${tid}` : `/api/clients/${activeLinkClientId}/link`;
+    try {
+      const r = await api(url);
+      document.getElementById('modalUriText').value = r.uri;
+      const qrEl = document.getElementById('modalQr');
+      qrEl.innerHTML = '';
+      new QRCode(qrEl, { text: r.uri, width: 175, height: 175 });
+    } catch (e) { showToast(e.message, 'error'); }
+  }
+
+  function copyFromId(id, msg) {
+    navigator.clipboard.writeText(document.getElementById(id).value).then(() => showToast(msg));
+  }
+
+  function copySubUrl() {
+    const base = (settingsCache.sub_base_url && settingsCache.sub_base_url.trim()) ? settingsCache.sub_base_url.trim() : window.location.origin;
+    navigator.clipboard.writeText(`${base}/sub/${activeLinkSubToken}`).then(() => showToast('Customer Usage / Sub URL copied!'));
+  }
+
+  // ==================== SSH & STUNNEL ====================
+  async function loadSsh() {
+    try {
+      const data = await api('/api/ssh/overview');
+      const pList = document.getElementById('sshPortsList');
+      pList.innerHTML = data.ports.map(p => `
+        <div class="flex items-center justify-between p-2.5 rounded-lg bg-slate-900/90 border border-slate-800 text-xs">
+          <div>
+            <span class="font-mono font-bold text-cyan-300">:${p.port}</span>
+            <span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] uppercase font-semibold ${p.mode === 'stunnel' ? 'bg-purple-500/20 text-purple-300' : 'bg-blue-500/20 text-blue-300'}">${p.mode}</span>
+            <div class="text-[11px] text-slate-400 mt-0.5">${escHtml(p.remark)}</div>
+          </div>
+          ${p.port === 22 && p.mode === 'direct'
+            ? '<span class="text-[10px] text-slate-500">Protected</span>'
+            : `<button onclick="deleteSshPort(${p.id})" class="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300">Remove</button>`}
+        </div>
+      `).join('');
+
+      const uBody = document.getElementById('sshUsersTbody');
+      if (!data.users.length) {
+        uBody.innerHTML = `<tr><td colspan="5" class="px-3 py-8 text-center text-slate-500">No SSH tunneling users created yet.</td></tr>`;
+      } else {
+        uBody.innerHTML = data.users.map(u => `
+          <tr class="hover:bg-slate-800/30">
+            <td class="px-3 py-2.5 font-semibold text-white">
+              <span class="inline-block w-2 h-2 rounded-full mr-1.5 ${u.enable ? 'bg-emerald-400' : 'bg-rose-500'}"></span>${escHtml(u.username)}
+            </td>
+            <td class="px-3 py-2.5 font-mono text-slate-300">${escHtml(u.password)}</td>
+            <td class="px-3 py-2.5">
+              <span class="${u.online_count > 0 ? 'text-emerald-400 font-bold' : 'text-slate-400'}">${u.online_count}</span> / ${u.max_logins}
+            </td>
+            <td class="px-3 py-2.5 text-slate-300">${escHtml(u.expiry_date || 'Never')}</td>
+            <td class="px-3 py-2.5 text-right space-x-1 whitespace-nowrap">
+              <button onclick="kickSshUser(${u.id})" class="px-2 py-1 rounded bg-amber-500/15 text-amber-300">Kick</button>
+              <button onclick="toggleSshUser(${u.id})" class="px-2 py-1 rounded bg-slate-800 text-slate-300">${u.enable ? 'Lock' : 'Unlock'}</button>
+              <button onclick="deleteSshUser(${u.id}, '${escHtml(u.username)}')" class="px-2 py-1 rounded bg-rose-500/15 text-rose-300">Del</button>
+            </td>
+          </tr>
+        `).join('');
+      }
+    } catch (e) { showToast(e.message, 'error'); }
+  }
+
+  async function addSshPort(e) {
+    e.preventDefault();
+    try {
+      const r = await api('/api/ssh/ports', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          port: parseInt(document.getElementById('sshNewPort').value),
+          mode: document.getElementById('sshNewMode').value,
+          remark: document.getElementById('sshNewRemark').value
+        })
+      });
+      showToast(r.message);
+      document.getElementById('sshPortForm').reset();
+      document.getElementById('sshPortHint').textContent = '';
+      loadSsh();
+    } catch (err) { showToast(err.message, 'error'); }
+  }
+
+  async function deleteSshPort(id) {
+    if (!confirm('Remove this SSH/Stunnel port?')) return;
+    try { const r = await api(`/api/ssh/ports/${id}`, { method: 'DELETE' }); showToast(r.message); loadSsh(); }
+    catch (e) { showToast(e.message, 'error'); }
+  }
+
+  function openSshUserModal() { openModal('sshUserModal'); }
+  async function createSshUser(e) {
+    e.preventDefault();
+    try {
+      const r = await api('/api/ssh/users', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          username: document.getElementById('sshUName').value,
+          password: document.getElementById('sshUPass').value,
+          max_logins: parseInt(document.getElementById('sshUMax').value || 2),
+          expiry_date: document.getElementById('sshUExp').value
+        })
+      });
+      showToast(r.message);
+      closeModal('sshUserModal');
+      loadSsh();
+    } catch (err) { showToast(err.message, 'error'); }
+  }
+
+  async function toggleSshUser(id) { await api(`/api/ssh/users/${id}/toggle`, { method: 'PUT' }); loadSsh(); }
+  async function kickSshUser(id) { const r = await api(`/api/ssh/users/${id}/kick`, { method: 'POST' }); showToast(r.message); loadSsh(); }
+  async function deleteSshUser(id, name) {
+    if (!confirm(`Delete SSH user "${name}"?`)) return;
+    const r = await api(`/api/ssh/users/${id}`, { method: 'DELETE' }); showToast(r.message); loadSsh();
+  }
+
+  // ==================== SSL MANAGER ====================
+  async function loadSsl() {
+    try {
+      const s = await api('/api/ssl/info');
+      document.getElementById('sslSubject').textContent = s.subject;
+      document.getElementById('sslIssuer').textContent = 'Issuer: ' + s.issuer;
+      document.getElementById('sslSans').textContent = s.sans.length ? 'Domains: ' + s.sans.join(', ') : '';
+      document.getElementById('sslModeBadge').textContent = s.mode.toUpperCase();
+      document.getElementById('sslExpiry').textContent = 'Expires: ' + s.not_after;
+      document.getElementById('sslDaysLeft').textContent = `${s.days_left} days remaining`;
+      document.getElementById('leDomain').value = s.direct_domain || 'vpn.jnext.me';
+      document.getElementById('panelHttpsPort').value = s.panel_https_port || 2053;
+    } catch (e) {}
+  }
+
+  async function issueLetsEncrypt(e) {
+    e.preventDefault();
+    const btn = document.getElementById('leBtn');
+    btn.disabled = true; btn.textContent = 'Requesting Certbot SSL...';
+    try {
+      const r = await api('/api/ssl/letsencrypt', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          domain: document.getElementById('leDomain').value,
+          email: document.getElementById('leEmail').value
+        })
+      });
+      showToast(r.message);
+      loadSsl();
+    } catch (err) { showToast(err.message, 'error'); }
+    finally { btn.disabled = false; btn.textContent = "Issue / Renew Let's Encrypt SSL"; }
+  }
+
+  async function saveCustomCert(e) {
+    e.preventDefault();
+    try {
+      const r = await api('/api/ssl/custom', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          cert_pem: document.getElementById('cfCertPem').value,
+          key_pem: document.getElementById('cfKeyPem').value,
+          mode: 'cloudflare-origin'
+        })
+      });
+      showToast(r.message);
+      document.getElementById('cfCertPem').value = '';
+      document.getElementById('cfKeyPem').value = '';
+      loadSsl();
+    } catch (err) { showToast(err.message, 'error'); }
+  }
+
+  async function togglePanelHttps(enable) {
+    try {
+      const r = await api('/api/ssl/panel-https', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ enable, https_port: parseInt(document.getElementById('panelHttpsPort').value || 2053) })
+      });
+      showToast(r.message);
+      loadSsl();
+    } catch (err) { showToast(err.message, 'error'); }
+  }
+
+  // ==================== TEMPLATES ====================
+  async function loadTemplates() {
+    try {
+      const r = await api('/api/templates');
+      templatesCache = r.templates;
+      const box = document.getElementById('templatesList');
+      if (!box) return;
+      box.innerHTML = templatesCache.map(t => `
+        <div class="flex items-center justify-between p-3 rounded-xl bg-slate-900/90 border border-slate-800 text-xs">
+          <div>
+            <div class="font-bold text-white">${escHtml(t.name)}</div>
+            <div class="text-slate-400 font-mono mt-0.5">Addr: ${escHtml(t.address)} | Host: ${escHtml(t.host || '-')} | SNI: ${escHtml(t.sni || '-')} | Port: ${t.port_override || 'Auto'}</div>
+          </div>
+          <button onclick="deleteTemplate(${t.id})" class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300">Delete</button>
+        </div>
+      `).join('');
+    } catch (e) {}
+  }
+
+  async function addTemplate(e) {
+    e.preventDefault();
+    try {
+      const r = await api('/api/templates', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          name: document.getElementById('tName').value,
+          address: document.getElementById('tAddr').value,
+          host: document.getElementById('tHost').value,
+          sni: document.getElementById('tSni').value,
+          port_override: parseInt(document.getElementById('tPort').value || 0),
+          fingerprint: document.getElementById('tFp').value,
+          allow_insecure: document.getElementById('tInsecure').checked
+        })
+      });
+      showToast(r.message);
+      e.target.reset();
+      loadTemplates();
+    } catch (err) { showToast(err.message, 'error'); }
+  }
+
+  async function deleteTemplate(id) {
+    await api(`/api/templates/${id}`, { method: 'DELETE' });
+    loadTemplates();
+  }
+
+  // ==================== LOGS & PORTS ====================
+  async function loadLogs() {
+    const src = document.getElementById('logSource').value;
+    try {
+      const r = await api(`/api/system/logs?source=${src}&lines=150`);
+      document.getElementById('logOutput').textContent = r.log;
+    } catch (e) {}
+  }
+
+  async function loadPorts() {
+    try {
+      const r = await api('/api/system/ports');
+      document.getElementById('portsTbody').innerHTML = r.ports.map(p => `
+        <tr class="hover:bg-slate-800/30">
+          <td class="px-3 py-2 text-cyan-300 font-bold">${p.port}</td>
+          <td class="px-3 py-2 text-slate-300">${p.proto}</td>
+          <td class="px-3 py-2 text-slate-400">${escHtml(p.address)}</td>
+          <td class="px-3 py-2 text-amber-300">${escHtml(p.process)} (${p.pid})</td>
+        </tr>
+      `).join('');
+    } catch (e) {}
+  }
+
+  // ==================== SETTINGS ====================
+  async function loadSettings() {
+    try {
+      settingsCache = await api('/api/settings');
+      document.getElementById('setDirectDomain').value = settingsCache.direct_domain || '';
+      document.getElementById('setCdnDomain').value = settingsCache.cdn_domain || '';
+      document.getElementById('setSubUrl').value = settingsCache.sub_base_url || '';
+    } catch (e) {}
+  }
+
+  async function saveSettings(e) {
+    e.preventDefault();
+    try {
+      const r = await api('/api/settings', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          direct_domain: document.getElementById('setDirectDomain').value,
+          cdn_domain: document.getElementById('setCdnDomain').value,
+          sub_base_url: document.getElementById('setSubUrl').value,
+          new_admin_user: document.getElementById('setAdminUser').value || null,
+          new_admin_pass: document.getElementById('setAdminPass').value || null
+        })
+      });
+      showToast(r.message);
+      document.getElementById('setAdminPass').value = '';
+      loadSettings();
+    } catch (err) { showToast(err.message, 'error'); }
+  }
+
+  async function restoreBackup(input) {
+    if (!input.files.length) return;
+    const fd = new FormData();
+    fd.append('file', input.files[0]);
+    try {
+      const r = await api('/api/restore', { method: 'POST', body: fd });
+      showToast(r.message);
+      loadInbounds(); loadClients();
+    } catch (err) { showToast(err.message, 'error'); }
+    input.value = '';
+  }
+
+  // ==================== INIT ====================
+  window.addEventListener('DOMContentLoaded', () => {
+    lucide.createIcons();
+    initChart();
+    loadSettings();
+    loadStats();
+    setInterval(() => {
+      if (currentTab === 'overview') loadStats();
+      if (currentTab === 'clients') loadClients();
+    }, 4000);
+  });
+</script>
+</body>
+</html>
