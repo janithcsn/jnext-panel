@@ -1,1 +1,0 @@
-# JNext Panel v2
