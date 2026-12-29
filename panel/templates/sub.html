@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JNext VPN — Usage Portal</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    body {
+      background: radial-gradient(circle at top, #0f1c38 0%, #060a12 65%);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    .card {
+      background: rgba(14, 21, 38, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.16);
+      backdrop-filter: blur(16px);
+    }
+  </style>
+</head>
+<body class="min-h-screen text-slate-100 flex items-center justify-center p-4">
+  <div class="card w-full max-w-lg rounded-2xl p-6 sm:p-8 shadow-2xl">
+    <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-6">
+      <div>
+        <h1 class="text-xl font-bold bg-gradient-to-r from-cyan-400 to-purple-400 bg-clip-text text-transparent">JNext VPN Portal</h1>
+        <p id="userEmail" class="text-sm text-slate-400 mt-0.5">-</p>
+      </div>
+      <span id="statusBadge" class="px-3 py-1 rounded-full text-xs font-semibold"></span>
+    </div>
+
+    <div class="grid grid-cols-2 gap-3 mb-5">
+      <div class="bg-slate-900/80 rounded-xl p-4 border border-slate-800">
+        <p class="text-xs text-slate-400">Used Data</p>
+        <p id="usedData" class="text-lg font-bold text-cyan-400 mt-1">0 MB</p>
+      </div>
+      <div class="bg-slate-900/80 rounded-xl p-4 border border-slate-800">
+        <p class="text-xs text-slate-400">Data Limit</p>
+        <p id="limitData" class="text-lg font-bold text-slate-100 mt-1">Unlimited</p>
+      </div>
+      <div class="bg-slate-900/80 rounded-xl p-4 border border-slate-800">
+        <p class="text-xs text-slate-400">Upload / Download</p>
+        <p id="upDownData" class="text-sm font-semibold text-slate-200 mt-1.5">0 / 0</p>
+      </div>
+      <div class="bg-slate-900/80 rounded-xl p-4 border border-slate-800">
+        <p class="text-xs text-slate-400">Expiry Date</p>
+        <p id="expiryData" class="text-sm font-semibold text-purple-300 mt-1.5">Never</p>
+      </div>
+    </div>
+
+    <div class="mb-6">
+      <div class="flex justify-between text-xs text-slate-400 mb-1.5">
+        <span>Quota Usage</span>
+        <span id="pctLabel">0%</span>
+      </div>
+      <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+        <div id="usageBar" class="h-full bg-gradient-to-r from-cyan-400 to-purple-500 rounded-full transition-all" style="width: 0%"></div>
+      </div>
+    </div>
+
+    <div class="flex justify-center mb-5">
+      <div id="qrcode" class="p-3 bg-white rounded-xl"></div>
+    </div>
+
+    <div class="space-y-2.5">
+      <button onclick="copyText(SUB.default_uri, 'VPN Config link copied!')"
+        class="w-full py-3 rounded-xl font-semibold bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 transition">
+        Copy VPN Config Link
+      </button>
+      <button onclick="copyText(SUB.sub_url, 'Subscription URL copied! Import into v2rayNG / Hiddify.')"
+        class="w-full py-2.5 rounded-xl font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition text-sm">
+        Copy Subscription URL (v2rayNG / Hiddify)
+      </button>
+    </div>
+
+    <p id="toast" class="text-center text-xs text-emerald-400 mt-4 h-4"></p>
+  </div>
+
+  <script>
+    const SUB = __JNEXT_SUB_DATA__;
+    function fmtBytes(b) {
+      if (!b || b <= 0) return '0 B';
+      const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+      const i = Math.floor(Math.log(b) / Math.log(1024));
+      return (b / Math.pow(1024, i)).toFixed(2) + ' ' + u[i];
+    }
+    document.getElementById('userEmail').textContent = `${SUB.email} (${SUB.protocol} • ${SUB.network})`;
+    const badge = document.getElementById('statusBadge');
+    const expired = SUB.expiry_time > 0 && Date.now() > SUB.expiry_time;
+    const totalUsed = (SUB.up || 0) + (SUB.down || 0);
+    if (SUB.enable && !expired) {
+      badge.textContent = 'ACTIVE';
+      badge.className += ' bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+    } else {
+      badge.textContent = expired ? 'EXPIRED' : 'DISABLED';
+      badge.className += ' bg-rose-500/20 text-rose-300 border border-rose-500/30';
+    }
+    document.getElementById('usedData').textContent = fmtBytes(totalUsed);
+    document.getElementById('limitData').textContent = SUB.limit_gb > 0 ? `${SUB.limit_gb} GB` : 'Unlimited';
+    document.getElementById('upDownData').textContent = `↑ ${fmtBytes(SUB.up)}  ↓ ${fmtBytes(SUB.down)}`;
+    if (SUB.expiry_time > 0) {
+      const d = new Date(SUB.expiry_time);
+      const days = Math.max(0, Math.ceil((SUB.expiry_time - Date.now()) / 86400000));
+      document.getElementById('expiryData').textContent = `${d.toISOString().slice(0,10)} (${days}d left)`;
+    }
+    if (SUB.limit_gb > 0) {
+      const pct = Math.min(100, (totalUsed / (SUB.limit_gb * 1073741824)) * 100);
+      document.getElementById('usageBar').style.width = pct.toFixed(1) + '%';
+      document.getElementById('pctLabel').textContent = pct.toFixed(1) + '%';
+    } else {
+      document.getElementById('pctLabel').textContent = 'Unlimited';
+    }
+    new QRCode(document.getElementById('qrcode'), { text: SUB.default_uri, width: 170, height: 170 });
+
+    function copyText(txt, msg) {
+      navigator.clipboard.writeText(txt).then(() => {
+        const t = document.getElementById('toast');
+        t.textContent = msg;
+        setTimeout(() => t.textContent = '', 3000);
+      });
+    }
+  </script>
+</body>
+</html>

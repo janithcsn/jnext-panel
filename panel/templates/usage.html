@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="30"><title>JNext · SSH data usage</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#10233b,#070b14 75%);font:15px system-ui;color:#eff6ff;padding:20px}
+main{background:#0d1627;border:1px solid #223551;border-radius:24px;padding:clamp(18px,5vw,36px);width:min(100%,490px)}
+header,section{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}header{color:#65e1ff;font-size:13px;letter-spacing:.1em;font-weight:700}
+#state{border-radius:20px;background:#162840;color:#75e7c3;padding:6px 12px;letter-spacing:0}
+h1{font-size:22px;margin:24px 0;overflow-wrap:anywhere}span,footer{color:#a6b7d2}
+strong{font-size:32px;display:block;letter-spacing:-.04em}section{margin-top:16px}footer{margin-top:24px;border-top:1px solid #223551;padding-top:16px;font-size:13px;line-height:1.6}
+#track{height:9px;background:#253651;border-radius:10px;overflow:hidden;margin-top:12px}#bar{background:linear-gradient(90deg,#21ccef,#a287ff);height:100%}
+</style></head>
+<body><main>
+<header>JNEXT / SSH <div id="state"></div></header>
+<h1 id="name"></h1>
+<span>Data used</span><section style="margin-top:4px"><strong id="used"></strong><span id="quota"></span></section>
+<div id="track"><div id="bar"></div></div>
+<section><span>Remaining</span><b id="left"></b></section>
+<section><span>Upload</span><b id="up"></b></section>
+<section><span>Download</span><b id="down"></b></section>
+<section><span>Access ends</span><b id="end"></b></section>
+<footer id="updated"></footer>
+</main><script>
+const u=__USAGE__, get=id=>document.getElementById(id), total=u.up+u.down, cap=u.limit_gb*1073741824;
+function fmt(n){let i=n?Math.min(4,Math.floor(Math.log(n)/Math.log(1024))):0;return (n/1024**i).toFixed(i?2:0)+' '+['B','KB','MB','GB','TB'][i];}
+get('name').textContent=u.username;
+get('state').textContent=u.status;
+if(u.status!=='Active')get('state').style.color='#fda4af';
+get('used').textContent=fmt(total);
+get('quota').textContent=cap?'of '+u.limit_gb+' GB':'Unlimited';
+get('track').hidden=!cap;
+if(cap)get('bar').style.width=Math.min(100,total/cap*100)+'%';
+get('left').textContent=cap?fmt(Math.max(0,cap-total)):'Unlimited';
+for (let key of ['up','down']) get(key).textContent=fmt(u[key]);
+get('end').textContent=u.expiry_date?u.expiry_date+' 00:00 UTC':'Never';
+get('updated').textContent=(u.online?'':'Meter unavailable. ')+(u.updated?'Last sample '+new Date(u.updated*1000).toLocaleString():'Awaiting sample')+' · Refreshes every 30 seconds';
+</script></body></html>
