@@ -4,10 +4,10 @@ import socket
 import subprocess
 import psutil
 from collections import deque
+from .warp_manager import get_warp_config, is_socks_listening
 
-# Track network speed accurately using delta bytes / delta time
 _last_net = {"sent": 0, "recv": 0, "time": 0.0}
-_history = deque(maxlen=60)  # Keep last 60 samples (approx 3 mins at 3s interval)
+_history = deque(maxlen=60)
 
 
 def _get_non_loopback_net():
@@ -42,8 +42,8 @@ def get_system_stats() -> dict:
         dt = max(now - _last_net["time"], 0.1)
         up_delta = max(0, sent - _last_net["sent"])
         down_delta = max(0, recv - _last_net["recv"])
-        up_speed = round(up_delta / dt, 2)       # bytes/sec
-        down_speed = round(down_delta / dt, 2)   # bytes/sec
+        up_speed = round(up_delta / dt, 2)
+        down_speed = round(down_delta / dt, 2)
 
     _last_net["sent"] = sent
     _last_net["recv"] = recv
@@ -62,12 +62,13 @@ def get_system_stats() -> dict:
 
     uptime_sec = int(now - psutil.boot_time())
 
-    # Check service statuses
     services = {}
     for svc in ["xray", "stunnel4", "nginx", "ssh"]:
         services[svc] = is_service_active(svc)
 
-    # Check TCP BBR status
+    warp_cfg = get_warp_config()
+    services["warp"] = warp_cfg["enabled"] and is_socks_listening(warp_cfg["port"])
+
     bbr_enabled = False
     try:
         with open("/proc/sys/net/ipv4/tcp_congestion_control", "r") as f:
@@ -120,6 +121,7 @@ def get_system_stats() -> dict:
         "uptime": uptime_sec,
         "services": services,
         "bbr_enabled": bbr_enabled,
+        "warp_enabled": warp_cfg["enabled"],
         "history": list(_history),
     }
 

@@ -1,1 +1,2 @@
-# JNext Panel v3
+# JNext Panel v4.1
+__version__ = "4.1.0"

@@ -1,29 +1,31 @@
-import tempfile
+import base64
+import ipaddress
+import json
 import logging
-import threading
-from pathlib import Path
-from .plans import status
-xlock = threading.RLock()
 import os
 import re
-import json
-import time
-import uuid
-import base64
 import secrets
 import shutil
-import ipaddress
 import subprocess
+import tempfile
+import threading
+import time
+import uuid
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import quote
+
 from .database import db_session, get_setting
+from .plans import status
+from .warp_manager import get_warp_config
+
+xlock = threading.RLock()
 
 XRAY_BIN = os.environ.get("XRAY_BIN", "/usr/local/bin/xray")
 XRAY_CONFIG = os.environ.get("XRAY_CONFIG", "/usr/local/etc/xray/config.json")
 XRAY_ACCESS_LOG = os.environ.get("XRAY_ACCESS_LOG", "/var/log/xray/access.log")
 XRAY_API_ADDR = "127.0.0.1:10085"
 
-# Common Cloudflare IPv4/IPv6 ranges to distinguish CF proxy IPs from Direct IPs
 CF_NETWORKS = [
     ipaddress.ip_network(cidr) for cidr in [
         "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
@@ -35,6 +37,8 @@ CF_NETWORKS = [
     ]
 ]
 
+_xray_flat_socks_cache = None
+
 
 def is_cloudflare_ip(ip_str: str) -> bool:
     try:
@@ -42,6 +46,31 @@ def is_cloudflare_ip(ip_str: str) -> bool:
         return any(addr in net for net in CF_NETWORKS)
     except Exception:
         return False
+
+
+def _use_flat_socks_outbound() -> bool:
+    """
+    Xray-core v25+ removed SOCKS outbound 'settings.servers' in favor of flat
+    'settings': {'address': ..., 'port': ...}. Detect version once and default
+    to the modern flat format when Xray >= 25 or unavailable in unit tests.
+    """
+    global _xray_flat_socks_cache
+    if _xray_flat_socks_cache is not None:
+        return _xray_flat_socks_cache
+    if not os.path.exists(XRAY_BIN):
+        return True
+    try:
+        r = subprocess.run([XRAY_BIN, "version"], capture_output=True, text=True, timeout=4)
+        out = (r.stdout or "") + " " + (r.stderr or "")
+        m = re.search(r"Xray\s+(\d+)\.(\d+)", out, re.IGNORECASE)
+        if m:
+            major = int(m.group(1))
+            _xray_flat_socks_cache = major >= 25
+            return _xray_flat_socks_cache
+    except Exception:
+        pass
+    _xray_flat_socks_cache = True
+    return True
 
 
 def generate_reality_keys() -> dict:
@@ -60,7 +89,7 @@ def generate_reality_keys() -> dict:
     except Exception:
         pass
     from fastapi import HTTPException
-    raise HTTPException(503,"Could not generate a valid key pair using the installed Xray binary")
+    raise HTTPException(503, "Could not generate a valid key pair using the installed Xray binary")
 
 
 def generate_ss_key(method: str) -> str:
@@ -81,10 +110,63 @@ def ufw_allow_port(port: int, include_udp: bool = False):
 
 
 def build_xray_config() -> dict:
-    """Builds a clean, standards-compliant Xray config.json with gRPC Stats API enabled."""
+    """Builds a clean, standards-compliant Xray v25+ config.json with WARP split-routing & speed sockopt."""
     cert_path = get_setting("ssl_cert_path", "/opt/jnext/certs/fullchain.pem")
     key_path = get_setting("ssl_key_path", "/opt/jnext/certs/privkey.pem")
+    warp_cfg = get_warp_config()
     now_ms = int(time.time() * 1000)
+
+    direct_outbound = {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+            "domainStrategy": "UseIPv4" if warp_cfg["direct_ipv4_only"] else "AsIs",
+        },
+        "streamSettings": {
+            "sockopt": {
+                "tcpFastOpen": True,
+                "tcpKeepAliveInterval": 30,
+            }
+        },
+    }
+
+    outbounds = [direct_outbound]
+    routing_rules = [
+        {"type": "field", "inboundTag": ["api"], "outboundTag": "api"},
+        {
+            "type": "field",
+            "ip": ["geoip:private"],
+            "outboundTag": "blocked",
+        },
+    ]
+
+    # Blocking QUIC (UDP 443) forces TikTok/YouTube/browsers to use fast TCP/HTTP2,
+    # preventing stalls over Cloudflare WARP SOCKS5 and WS/XHTTP CDN transports.
+    if warp_cfg.get("block_quic", True):
+        routing_rules.append({
+            "type": "field",
+            "network": "udp",
+            "port": "443",
+            "outboundTag": "blocked",
+        })
+
+    if warp_cfg["enabled"] and warp_cfg["domains"]:
+        if _use_flat_socks_outbound():
+            warp_settings = {"address": "127.0.0.1", "port": int(warp_cfg["port"])}
+        else:
+            warp_settings = {"servers": [{"address": "127.0.0.1", "port": int(warp_cfg["port"])}]}
+        outbounds.append({
+            "tag": "warp",
+            "protocol": "socks",
+            "settings": warp_settings,
+        })
+        routing_rules.append({
+            "type": "field",
+            "outboundTag": "warp",
+            "domain": list(warp_cfg["domains"]),
+        })
+
+    outbounds.append({"tag": "blocked", "protocol": "blackhole"})
 
     config = {
         "log": {
@@ -119,20 +201,10 @@ def build_xray_config() -> dict:
                 "settings": {"address": "127.0.0.1"},
             }
         ],
-        "outbounds": [
-            {"tag": "direct", "protocol": "freedom"},
-            {"tag": "blocked", "protocol": "blackhole"},
-        ],
+        "outbounds": outbounds,
         "routing": {
-            "domainStrategy": "AsIs",
-            "rules": [
-                {"type": "field", "inboundTag": ["api"], "outboundTag": "api"},
-                {
-                    "type": "field",
-                    "ip": ["geoip:private"],
-                    "outboundTag": "blocked",
-                },
-            ],
+            "domainStrategy": "IPIfNonMatch" if (warp_cfg["enabled"] and warp_cfg["domains"]) else "AsIs",
+            "rules": routing_rules,
         },
     }
 
@@ -146,7 +218,6 @@ def build_xray_config() -> dict:
 
             active_clients = []
             for c in clients_rows:
-                # Skip expired or over-limit clients
                 if c["expiry_time"] > 0 and c["expiry_time"] <= now_ms:
                     continue
                 if c["limit_gb"] > 0 and (c["up"] + c["down"]) >= int(c["limit_gb"] * (1024 ** 3)):
@@ -157,12 +228,10 @@ def build_xray_config() -> dict:
             net = ib["network"].lower()
             sec = ib["security"].lower()
 
-            # Build protocol settings
             if proto == "vless":
                 xray_clients = []
                 for c in active_clients:
                     entry = {"id": c["uuid"], "email": c["email"], "level": 0}
-                    # XTLS-Vision flow is ONLY valid on TCP + Reality/TLS
                     if net == "tcp" and sec in ("reality", "tls") and c["flow"]:
                         entry["flow"] = c["flow"]
                     xray_clients.append(entry)
@@ -204,8 +273,14 @@ def build_xray_config() -> dict:
             else:
                 continue
 
-            # Build streamSettings
-            stream = {"network": net, "security": sec}
+            stream = {
+                "network": net,
+                "security": sec,
+                "sockopt": {
+                    "tcpFastOpen": True,
+                    "tcpKeepAliveInterval": 30,
+                },
+            }
 
             if net == "ws":
                 ws_cfg = {"path": ib["ws_path"] or "/"}
@@ -255,6 +330,7 @@ def build_xray_config() -> dict:
                 "sniffing": {
                     "enabled": True,
                     "destOverride": ["http", "tls", "quic"],
+                    "routeOnly": False,
                 },
             }
             if proto != "shadowsocks":
@@ -271,34 +347,36 @@ def apply_xray_config():
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=target.parent) as folder:
-                candidate = Path(folder)/'config.json'
+                candidate = Path(folder) / "config.json"
                 candidate.write_text(json.dumps(build_xray_config(), indent=2))
                 candidate.chmod(0o600)
-                test = subprocess.run([XRAY_BIN,'run','-test','-c',str(candidate)],
-                                      capture_output=True,text=True,timeout=10)
+                test = subprocess.run(
+                    [XRAY_BIN, "run", "-test", "-c", str(candidate)],
+                    capture_output=True, text=True, timeout=10
+                )
                 if test.returncode:
-                    return False, 'Xray validation failed: '+(test.stderr or test.stdout)[-400:]
+                    return False, "Xray validation failed: " + (test.stderr or test.stdout)[-400:]
                 if target.exists() and target.read_bytes() == candidate.read_bytes():
-                    if subprocess.run(['systemctl','is-active','--quiet','xray'],timeout=5).returncode == 0:
-                        return True,'No Xray restart needed'
-                old = Path(folder)/'previous'
+                    if subprocess.run(["systemctl", "is-active", "--quiet", "xray"], timeout=5).returncode == 0:
+                        return True, "No Xray restart needed"
+                old = Path(folder) / "previous"
                 if target.exists():
                     shutil.copy2(target, old)
-                os.replace(candidate,target)
+                os.replace(candidate, target)
                 try:
-                    subprocess.run(['systemctl','restart','xray'],check=True,capture_output=True,timeout=15)
-                    time.sleep(.35)
-                    subprocess.run(['systemctl','is-active','--quiet','xray'],check=True,timeout=5)
+                    subprocess.run(["systemctl", "restart", "xray"], check=True, capture_output=True, timeout=15)
+                    time.sleep(0.35)
+                    subprocess.run(["systemctl", "is-active", "--quiet", "xray"], check=True, timeout=5)
                 except Exception:
                     if old.exists():
-                        os.replace(old,target)
-                        subprocess.run(['systemctl','restart','xray'],timeout=15)
+                        os.replace(old, target)
+                        subprocess.run(["systemctl", "restart", "xray"], timeout=15)
                     else:
                         target.unlink(missing_ok=True)
                     raise
-            return True, 'Xray configuration applied'
+            return True, "Xray configuration applied"
         except Exception as exc:
-            logging.exception('Applying Xray config')
+            logging.exception("Applying Xray config")
             return False, str(exc)
 
 
@@ -306,53 +384,71 @@ def update_plan(client_id, body=None):
     from fastapi import HTTPException
     with xlock:
         with db_session() as conn:
-            row = conn.execute('SELECT * FROM clients WHERE id=?',(client_id,)).fetchone()
+            row = conn.execute("SELECT * FROM clients WHERE id=?", (client_id,)).fetchone()
             if not row:
-                raise HTTPException(404,'Client not found')
+                raise HTTPException(404, "Client not found")
             if body:
-                patch = body.model_dump(exclude_none=True,exclude={'expiry_date','expiry_days'})
-                patch['expiry_time'] = body.expiry(row['expiry_time'])
+                patch = body.model_dump(exclude_none=True, exclude={"expiry_date", "expiry_days"})
+                patch["expiry_time"] = body.expiry(row["expiry_time"])
             else:
-                patch = dict(up=0,down=0)
+                patch = dict(up=0, down=0)
             current = {**dict(row), **patch}
-            patch['auto_block'] = int(status(current) in ('Expired','Quota used'))
-            sql = 'UPDATE clients SET '+','.join(k+'=?' for k in patch)+' WHERE id=?'
-            conn.execute(sql,(*patch.values(),client_id))
-        if bool(row['enable'] and not row['auto_block']) != bool(status(current)=='Active'):
+            patch["auto_block"] = int(status(current) in ("Expired", "Quota used"))
+            sql = "UPDATE clients SET " + ",".join(k + "=?" for k in patch) + " WHERE id=?"
+            conn.execute(sql, (*patch.values(), client_id))
+        if bool(row["enable"] and not row["auto_block"]) != bool(status(current) == "Active"):
             ok, msg = apply_xray_config()
             if not ok:
                 with db_session() as conn:
-                    conn.execute(sql,(*(row[k] for k in patch),client_id))
-                raise HTTPException(503,msg)
-        return {'ok':True,'message':'Client updated' if body else 'Usage reset'}
+                    conn.execute(sql, (*(row[k] for k in patch), client_id))
+                raise HTTPException(503, msg)
+        return {"ok": True, "message": "Client updated" if body else "Usage reset"}
 
 
 def delete_client(client_id):
     with xlock:
         from .plans import ClientUpdateReq
-        update_plan(client_id,ClientUpdateReq(enable=False))
+        update_plan(client_id, ClientUpdateReq(enable=False))
         with db_session() as conn:
-            conn.execute("DELETE FROM clients WHERE id=?",(client_id,))
-        return {"ok":True, "message":"Client deleted"}
+            conn.execute("DELETE FROM clients WHERE id=?", (client_id,))
+        return {"ok": True, "message": "Client deleted"}
 
 
 def collect_xray_stats():
     with xlock:
         _read_stats()
-        now = int(time.time()*1000)
+        now = int(time.time() * 1000)
         changes = []
         with db_session() as conn:
-            for row in conn.execute('SELECT enable,expiry_time,up,down,limit_gb,id,auto_block FROM clients'):
-                blocked = int(status(row,now) in ('Expired','Quota used'))
-                if blocked != row['auto_block']:
-                    changes.append((blocked,row['id']))
+            for row in conn.execute("SELECT enable,expiry_time,up,down,limit_gb,id,auto_block FROM clients"):
+                blocked = int(status(row, now) in ("Expired", "Quota used"))
+                if blocked != row["auto_block"]:
+                    changes.append((blocked, row["id"]))
         if changes:
             ok, msg = apply_xray_config()
             if ok:
                 with db_session() as conn:
-                    conn.executemany('UPDATE clients SET auto_block=? WHERE id=?',changes)
+                    conn.executemany("UPDATE clients SET auto_block=? WHERE id=?", changes)
             else:
-                logging.error('Will retry Xray policy: %s',msg)
+                logging.error("Will retry Xray policy: %s", msg)
+
+
+def _trim_access_log_safely(path: str, max_bytes: int = 8 * 1024 * 1024, keep_bytes: int = 512 * 1024):
+    """Truncates access.log in-place (preserving inode) so Xray's open file handle never leaks disk space."""
+    try:
+        if not os.path.exists(path) or os.path.getsize(path) <= max_bytes:
+            return
+        with open(path, "r+b") as f:
+            f.seek(-keep_bytes, os.SEEK_END)
+            tail_data = f.read()
+            nl = tail_data.find(b"\n")
+            if nl != -1:
+                tail_data = tail_data[nl + 1:]
+            f.seek(0)
+            f.write(tail_data)
+            f.truncate()
+    except Exception:
+        pass
 
 
 def _read_stats():
@@ -369,10 +465,11 @@ def _read_stats():
         data = json.loads(r.stdout)
         stats_list = data.get("stat", [])
         if not stats_list:
+            _trim_access_log_safely(XRAY_ACCESS_LOG)
             return
 
-        user_deltas = {}     # email -> [up, down]
-        inbound_deltas = {}  # tag -> [up, down]
+        user_deltas = {}
+        inbound_deltas = {}
 
         for item in stats_list:
             name = item.get("name", "")
@@ -398,7 +495,6 @@ def _read_stats():
                 elif direction == "downlink":
                     inbound_deltas[identifier][1] += val
 
-
         with db_session() as conn:
             for email, (up_d, down_d) in user_deltas.items():
                 conn.execute(
@@ -411,13 +507,7 @@ def _read_stats():
                     (up_d, down_d, tag),
                 )
 
-        # Keep access.log small (< 8MB) so Linode storage never fills up
-        if os.path.exists(XRAY_ACCESS_LOG) and os.path.getsize(XRAY_ACCESS_LOG) > 8 * 1024 * 1024:
-            with open(XRAY_ACCESS_LOG, "rb") as f:
-                f.seek(-512 * 1024, os.SEEK_END)
-                tail_data = f.read()
-            with open(XRAY_ACCESS_LOG, "wb") as f:
-                f.write(tail_data)
+        _trim_access_log_safely(XRAY_ACCESS_LOG)
 
     except Exception:
         logging.exception("Xray stats")
@@ -429,8 +519,8 @@ _online_lock = threading.Lock()
 
 def get_online_clients_map(window_seconds=60):
     with _online_lock:
-        timestamp, value = _online_cache.get(window_seconds,(-100,{}))
-        if time.monotonic()-timestamp >= 3.5:
+        timestamp, value = _online_cache.get(window_seconds, (-100, {}))
+        if time.monotonic() - timestamp >= 3.5:
             value = _online_scan(window_seconds)
             _online_cache[window_seconds] = time.monotonic(), value
         return value
@@ -440,38 +530,11 @@ def _online_scan(window_seconds: int = 60) -> dict:
     """
     Returns accurate online IPs per client email:
     { "client@jnext": [{"ip": "1.2.3.4", "is_cf": False, "last_seen": 1700000000}] }
-    Combines Xray statsonlineiplist API with a strict sliding-window access.log parser.
+    Scans access.log first (scales to 500+ users) and enriches active users via statsonlineiplist.
     """
     online_map = {}
     now = time.time()
 
-    # 1. Try Xray native statsonlineiplist for all enabled clients (most accurate, real-time)
-    try:
-        with db_session() as conn:
-            emails = [r["email"] for r in conn.execute("SELECT email FROM clients WHERE enable = 1").fetchall()]
-        if os.path.exists(XRAY_BIN) and 0 < len(emails) <= 10:
-            # Quick check if statsonlineiplist is supported on this Xray binary
-            deadline = time.monotonic()+1.5
-            for email in emails:
-                if time.monotonic() >= deadline:
-                    break
-                r = subprocess.run(
-                    [XRAY_BIN, "api", "statsonlineiplist", f"--server={XRAY_API_ADDR}", f"--email={email}"],
-                    capture_output=True, text=True, timeout=1.5
-                )
-                if r.returncode == 0 and r.stdout.strip():
-                    data = json.loads(r.stdout)
-                    ips = data.get("ips") or {}
-                    if ips:
-                        online_map[email] = [
-                            {"ip": ip, "is_cf": is_cloudflare_ip(ip), "last_seen": int(ts)}
-                            for ip, ts in ips.items()
-                            if ip not in ("127.0.0.1", "::1")
-                        ]
-    except Exception:
-        pass
-
-    # 2. Supplement/Fallback using strict 60-second sliding window from access.log
     if os.path.exists(XRAY_ACCESS_LOG):
         try:
             with open(XRAY_ACCESS_LOG, "rb") as f:
@@ -480,12 +543,11 @@ def _online_scan(window_seconds: int = 60) -> dict:
                 f.seek(max(0, size - 256 * 1024))
                 lines = f.read().decode("utf-8", errors="ignore").splitlines()
 
-            # Pattern: 2026/12/07 14:22:10.123456 from [tcp:]1.2.3.4:54321 accepted ... email: test
             line_re = re.compile(
                 r"^(\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2})(?:\.\d+)?\s+from\s+(?:tcp:|udp:)?(\[?[0-9a-fA-F:.]+\]?):\d+\s+accepted.*email:\s*(\S+)"
             )
-            log_seen = {}  # email -> {ip: last_ts}
-            for line in lines[-1500:]:
+            log_seen = {}
+            for line in lines[-2000:]:
                 m = line_re.search(line)
                 if not m:
                     continue
@@ -501,13 +563,42 @@ def _online_scan(window_seconds: int = 60) -> dict:
                     log_seen.setdefault(email, {})[raw_ip] = int(ts)
 
             for email, ip_dict in log_seen.items():
-                if email not in online_map:
-                    online_map[email] = [
-                        {"ip": ip, "is_cf": is_cloudflare_ip(ip), "last_seen": ts}
-                        for ip, ts in ip_dict.items()
-                    ]
+                online_map[email] = [
+                    {"ip": ip, "is_cf": is_cloudflare_ip(ip), "last_seen": ts}
+                    for ip, ts in ip_dict.items()
+                ]
         except Exception:
             pass
+
+    try:
+        if os.path.exists(XRAY_BIN):
+            with db_session() as conn:
+                all_enabled = [r["email"] for r in conn.execute("SELECT email FROM clients WHERE enable = 1").fetchall()]
+            candidates = list(online_map.keys())
+            if len(all_enabled) <= 15:
+                for e in all_enabled:
+                    if e not in candidates:
+                        candidates.append(e)
+            deadline = time.monotonic() + 1.5
+            for email in candidates[:15]:
+                if time.monotonic() >= deadline:
+                    break
+                r = subprocess.run(
+                    [XRAY_BIN, "api", "statsonlineiplist", f"--server={XRAY_API_ADDR}", f"--email={email}"],
+                    capture_output=True, text=True, timeout=1.2
+                )
+                if r.returncode == 0 and r.stdout.strip():
+                    data = json.loads(r.stdout)
+                    ips = data.get("ips") or {}
+                    filtered = [
+                        {"ip": ip, "is_cf": is_cloudflare_ip(ip), "last_seen": int(ts)}
+                        for ip, ts in ips.items()
+                        if ip not in ("127.0.0.1", "::1")
+                    ]
+                    if filtered:
+                        online_map[email] = filtered
+    except Exception:
+        pass
 
     return online_map
 
@@ -526,12 +617,14 @@ def generate_client_uri(inbound: dict, client: dict, template: dict = None, serv
     fp = template["fingerprint"] if (template and template.get("fingerprint")) else "chrome"
     allow_insecure = bool(template.get("allow_insecure")) if template else False
 
-    # Format IPv6 address with brackets if needed
     addr_fmt = f"[{addr}]" if (":" in addr and not addr.startswith("[")) else addr
-    remark = quote(f"JNext-{client['email']}", safe="")
+    label = f"JNext-{client['email']}"
+    if template and template.get("name"):
+        label = f"{label}-{template['name']}"
+    remark = quote(label, safe="")
 
     if proto == "vless":
-        params = [f"encryption=none", f"type={net}", f"security={sec}"]
+        params = ["encryption=none", f"type={net}", f"security={sec}"]
         if net == "ws":
             params.append(f"path={quote(inbound['ws_path'] or '/', safe='')}")
             if host:
@@ -540,6 +633,7 @@ def generate_client_uri(inbound: dict, client: dict, template: dict = None, serv
             params.append(f"serviceName={quote(inbound['grpc_service'] or 'jnext-grpc', safe='')}")
         elif net == "xhttp":
             params.append(f"path={quote(inbound['ws_path'] or '/', safe='')}")
+            params.append("mode=auto")
             if host:
                 params.append(f"host={quote(host, safe='')}")
 
@@ -553,9 +647,10 @@ def generate_client_uri(inbound: dict, client: dict, template: dict = None, serv
                 params.append(f"flow={client['flow']}")
         elif sec == "reality":
             r_sni = (inbound["reality_sni"] or "www.microsoft.com").split(",")[0].strip()
+            r_sid = (inbound["reality_shortid"] or "").split(",")[0].strip()
             params.append(f"sni={quote(r_sni, safe='')}")
             params.append(f"pbk={inbound['reality_pubkey']}")
-            params.append(f"sid={inbound['reality_shortid']}")
+            params.append(f"sid={r_sid}")
             params.append(f"fp={fp}")
             if client.get("flow"):
                 params.append(f"flow={client['flow']}")
@@ -565,7 +660,7 @@ def generate_client_uri(inbound: dict, client: dict, template: dict = None, serv
     elif proto == "vmess":
         vmess_obj = {
             "v": "2",
-            "ps": f"JNext-{client['email']}",
+            "ps": label,
             "add": addr.strip("[]"),
             "port": str(port),
             "id": client["uuid"],
@@ -584,8 +679,10 @@ def generate_client_uri(inbound: dict, client: dict, template: dict = None, serv
 
     elif proto == "trojan":
         params = [f"type={net}", f"security={sec}"]
-        if net == "ws":
+        if net in ("ws", "xhttp"):
             params.append(f"path={quote(inbound['ws_path'] or '/', safe='')}")
+            if net == "xhttp":
+                params.append("mode=auto")
             if host:
                 params.append(f"host={quote(host, safe='')}")
         elif net == "grpc":

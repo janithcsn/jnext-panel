@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>JNext Panel v3 — VPN Control Center</title>
+  <title>JNext Panel v4 — VPN Control Center</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -79,7 +79,7 @@
         </div>
         <div>
           <div class="font-bold text-sm tracking-wide text-white leading-tight">JNEXT PANEL</div>
-          <div class="text-[10px] text-cyan-400 font-medium">v3.0 · Account manager</div>
+          <div class="text-[10px] text-cyan-400 font-medium">v4.1 · WARP, TikTok &amp; Speed</div>
         </div>
       </div>
       <button onclick="toggleMobileSidebar(false)" class="lg:hidden text-slate-400 hover:text-white">
@@ -118,6 +118,9 @@
       <button onclick="switchTab('templates')" data-tab="templates" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-slate-300 font-medium">
         <i data-lucide="globe" class="w-4 h-4"></i> ISP Templates
       </button>
+      <button onclick="switchTab('warp')" data-tab="warp" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-slate-300 font-medium">
+        <i data-lucide="zap" class="w-4 h-4"></i> WARP &amp; Speed
+      </button>
       <button onclick="switchTab('logs')" data-tab="logs" class="nav-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-slate-300 font-medium">
         <i data-lucide="file-text" class="w-4 h-4"></i> Logs &amp; Ports
       </button>
@@ -149,6 +152,9 @@
           </span>
           <span id="badgeStunnel" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">
             <span class="w-2 h-2 rounded-full bg-slate-500"></span> Stunnel
+          </span>
+          <span id="badgeWarp" onclick="switchTab('warp')" title="Cloudflare WARP AI Unblock" class="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">
+            <span class="w-2 h-2 rounded-full bg-slate-500"></span> WARP
           </span>
           <span id="badgeBbr" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
             TCP BBR
@@ -601,6 +607,7 @@
                   <option value="xray-error">Xray Error Log</option>
                   <option value="xray-access">Xray Access Log</option>
                   <option value="panel">Panel Service Log</option>
+                  <option value="warp">Cloudflare WARP Log</option>
                 </select>
                 <button onclick="loadLogs()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-cyan-300 border border-slate-700">Refresh</button>
               </div>
@@ -632,6 +639,91 @@
             </div>
           </div>
         </div>
+      </section>
+
+      <!-- ==================== TAB: WARP & SPEED ==================== -->
+      <section id="tab-warp" class="tab-section hidden space-y-5 max-w-5xl">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-bold text-white">Cloudflare WARP &amp; Speed Engine</h2>
+            <p class="text-xs text-slate-400">Unblock Gemini, TikTok, ChatGPT, Claude &amp; Netflix via WARP Proxy Mode (SSH-safe) and optimize kernel TCP/BBR speed</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="loadWarp()" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700">Refresh</button>
+            <button type="button" id="warpReconnectBtn" onclick="reconnectWarp()" class="px-3 py-2 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 text-xs font-semibold border border-purple-500/30">Rotate WARP IP</button>
+            <button type="button" id="warpInstallBtn" onclick="installWarp()" class="px-3.5 py-2 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-xs font-semibold">1-Click Install / Repair WARP</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="panel-card rounded-xl p-4">
+            <div class="text-[11px] uppercase text-slate-400 font-semibold">WARP Proxy Status</div>
+            <div id="warpStatusVal" class="text-lg font-bold text-slate-200 mt-1">Checking...</div>
+            <div id="warpSocketInfo" class="text-[11px] text-slate-400 mt-1">127.0.0.1:40000</div>
+          </div>
+          <div class="panel-card rounded-xl p-4">
+            <div class="text-[11px] uppercase text-slate-400 font-semibold">Cloudflare Exit IP</div>
+            <div id="warpExitIp" class="text-lg font-bold text-cyan-300 mt-1 font-mono">-</div>
+            <div id="warpExitLoc" class="text-[11px] text-slate-400 mt-1">Location: -</div>
+          </div>
+          <div class="panel-card rounded-xl p-4">
+            <div class="text-[11px] uppercase text-slate-400 font-semibold">TCP Congestion / Qdisc</div>
+            <div id="tuneBbrVal" class="text-lg font-bold text-emerald-300 mt-1">-</div>
+            <div id="tuneQdiscInfo" class="text-[11px] text-slate-400 mt-1">TFO / MTU Probing</div>
+          </div>
+          <div class="panel-card rounded-xl p-4 flex flex-col justify-between">
+            <div>
+              <div class="text-[11px] uppercase text-slate-400 font-semibold">Kernel Speed Boost</div>
+              <div id="tuneBufInfo" class="text-xs text-slate-300 mt-1">BBR + FQ + TFO + 16MB Buffers</div>
+            </div>
+            <button type="button" id="tuneSpeedBtn" onclick="applySpeedTuning()" class="mt-2 w-full py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white text-xs font-semibold">
+              Apply V4 Speed Tuning
+            </button>
+          </div>
+        </div>
+
+        <form id="warpForm" onsubmit="saveWarpSettings(event)" class="panel-card rounded-xl p-5 space-y-4 text-sm">
+          <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+            <div class="flex flex-wrap items-center gap-6">
+              <label class="inline-flex items-center gap-2 cursor-pointer text-xs text-slate-200 font-medium">
+                <input id="warpEnabled" type="checkbox" class="rounded bg-slate-900 border-slate-700 text-cyan-500" />
+                Enable WARP Split-Routing in Xray (Xray v25+ compatible)
+              </label>
+              <label class="inline-flex items-center gap-2 cursor-pointer text-xs text-slate-200 font-medium">
+                <input id="warpDirectIpv4" type="checkbox" checked class="rounded bg-slate-900 border-slate-700 text-cyan-500" />
+                Force Direct Outbound IPv4 (fixes Geo-location &amp; Google blocks)
+              </label>
+              <label class="inline-flex items-center gap-2 cursor-pointer text-xs text-slate-200 font-medium">
+                <input id="warpBlockQuic" type="checkbox" checked class="rounded bg-slate-900 border-slate-700 text-cyan-500" />
+                Block QUIC (UDP 443) — Fixes TikTok loading &amp; buffering over WARP/CDN
+              </label>
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="text-xs text-slate-400">SOCKS5 Port</label>
+              <input id="warpPort" type="number" min="1024" max="65535" value="40000"
+                class="w-24 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs font-mono" />
+            </div>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs text-slate-400">Domains routed through Cloudflare WARP (one per line, e.g. <span class="font-mono text-cyan-300">domain:gemini.google.com</span>)</label>
+              <div class="flex items-center gap-3">
+                <button type="button" onclick="addTikTokDomains()" class="text-[11px] text-pink-400 hover:text-pink-300 underline">+ Add TikTok Domains</button>
+                <button type="button" onclick="resetWarpDefaults()" class="text-[11px] text-cyan-400 hover:text-cyan-300 underline">Reset AI + TikTok + Streaming Defaults</button>
+              </div>
+            </div>
+            <textarea id="warpDomains" rows="9" spellcheck="false"
+              class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 font-mono text-xs focus:outline-none focus:border-cyan-500"></textarea>
+            <p class="text-[11px] text-slate-500 mt-1">Only listed sites go via WARP. All other customer traffic goes direct at full VPS speed.</p>
+          </div>
+
+          <div class="flex items-center justify-end gap-3">
+            <button type="submit" id="warpSaveBtn" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-xs font-semibold">
+              Save &amp; Apply WARP Routing to Xray
+            </button>
+          </div>
+        </form>
       </section>
 
       <!-- ==================== TAB: SETTINGS ==================== -->
@@ -700,6 +792,7 @@
         <div class="flex flex-wrap gap-2 text-xs">
           <button type="button" onclick="applyInboundPreset('vless-reality')" class="px-2.5 py-1.5 rounded-lg bg-purple-500/20 text-purple-300 border border-purple-500/30 hover:bg-purple-500/30">⚡ VLESS Reality (Fastest)</button>
           <button type="button" onclick="applyInboundPreset('vless-cf')" class="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/30">☁️ VLESS WS+TLS (CF 2096)</button>
+          <button type="button" onclick="applyInboundPreset('vless-xhttp')" class="px-2.5 py-1.5 rounded-lg bg-teal-500/20 text-teal-300 border border-teal-500/30 hover:bg-teal-500/30">⚡ VLESS XHTTP+TLS (Fast CDN 2053)</button>
           <button type="button" onclick="applyInboundPreset('vmess-cf')" class="px-2.5 py-1.5 rounded-lg bg-blue-500/20 text-blue-300 border border-blue-500/30 hover:bg-blue-500/30">☁️ VMess WS+TLS (CF 8443)</button>
           <button type="button" onclick="applyInboundPreset('trojan-tls')" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30">🛡️ Trojan TLS (2083)</button>
           <button type="button" onclick="applyInboundPreset('ss-2022')" class="px-2.5 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:bg-amber-500/30">🚀 Shadowsocks 2022</button>
@@ -1165,6 +1258,7 @@
     if (tab === 'ssl') loadSsl();
     if (tab === 'templates') loadTemplates();
     if (tab === 'logs') { loadLogs(); loadPorts(); }
+    if (tab === 'warp') loadWarp();
     if (tab === 'settings') loadSettings();
   }
 
@@ -1238,6 +1332,7 @@
       const d = await api('/api/system/stats');
       setServiceBadge('badgeXray', 'Xray', d.services.xray);
       setServiceBadge('badgeStunnel', 'Stunnel', d.services.stunnel4);
+      setServiceBadge('badgeWarp', 'WARP', Boolean(d.services && d.services.warp));
       document.getElementById('badgeBbr').textContent = d.bbr_enabled ? 'TCP BBR: ON' : 'TCP BBR: OFF';
 
       document.getElementById('cpuPct').textContent = d.cpu.percent;
@@ -1393,13 +1488,24 @@
       updateInboundFormFields();
       await genRealityKeys();
     } else if (preset === 'vless-cf') {
+      const cdn = (settingsCache && settingsCache.cdn_domain) || 'ap.jnext.me';
       document.getElementById('ibRemark').value = 'VLESS-CF-2096';
       document.getElementById('ibProtocol').value = 'vless';
       document.getElementById('ibPort').value = 2096;
       document.getElementById('ibNetwork').value = 'ws';
       document.getElementById('ibSecurity').value = 'tls';
       document.getElementById('ibWsPath').value = '/';
-      document.getElementById('ibSni').value = 'ap.jnext.me';
+      document.getElementById('ibSni').value = cdn;
+      updateInboundFormFields();
+    } else if (preset === 'vless-xhttp') {
+      const cdn = (settingsCache && settingsCache.cdn_domain) || 'ap.jnext.me';
+      document.getElementById('ibRemark').value = 'VLESS-XHTTP-Fast';
+      document.getElementById('ibProtocol').value = 'vless';
+      document.getElementById('ibPort').value = 2087;
+      document.getElementById('ibNetwork').value = 'xhttp';
+      document.getElementById('ibSecurity').value = 'tls';
+      document.getElementById('ibWsPath').value = '/xhttp';
+      document.getElementById('ibSni').value = cdn;
       updateInboundFormFields();
     } else if (preset === 'vmess-cf') {
       document.getElementById('ibRemark').value = 'VMess-CF-8443';
@@ -1530,9 +1636,12 @@
         expText = expired ? `<span class="text-rose-400 font-semibold">${new Date(c.expiry_time).toISOString().slice(0,10)}</span>` : `${new Date(c.expiry_time).toISOString().slice(0,10)} <span class="text-slate-400">(${days}d)</span>`;
       }
 
+      const ipWarn = c.ip_limit_exceeded
+        ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px]">Limit!</span>`
+        : '';
       const onlineBadge = c.online
         ? `<button onclick="showOnlineIps(${c.id})" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25">
-             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Online (${c.online_ips.length} IP)
+             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Online (${c.online_ips.length} IP)${ipWarn}
            </button>`
         : `<span class="text-xs text-slate-500">Offline</span>`;
 
@@ -1919,6 +2028,153 @@
       document.getElementById('setAdminPass').value = '';
       loadSettings();
     } catch (err) { showToast(err.message, 'error'); }
+  }
+
+  // ==================== WARP & SPEED ====================
+  let warpDefaultsCache = [];
+  let warpTiktokCache = [];
+
+  async function loadWarp() {
+    try {
+      const data = await api('/api/warp/status');
+      const w = data.warp || {};
+      const t = data.tuning || {};
+      warpDefaultsCache = w.default_domains || [];
+      warpTiktokCache = w.tiktok_domains || [];
+
+      const st = document.getElementById('warpStatusVal');
+      if (w.healthy) {
+        st.textContent = 'ONLINE (' + String(w.warp_state || 'on').toUpperCase() + ')';
+        st.className = 'text-lg font-bold text-emerald-400 mt-1';
+      } else if (w.listening) {
+        st.textContent = 'PROXY UP (Check Trace)';
+        st.className = 'text-lg font-bold text-amber-300 mt-1';
+      } else if (w.installed) {
+        st.textContent = 'INSTALLED (Disconnected)';
+        st.className = 'text-lg font-bold text-rose-400 mt-1';
+      } else {
+        st.textContent = 'NOT INSTALLED';
+        st.className = 'text-lg font-bold text-slate-400 mt-1';
+      }
+      document.getElementById('warpSocketInfo').textContent = `127.0.0.1:${w.port || 40000} · ${w.listening ? 'Listening' : 'Offline'}`;
+      document.getElementById('warpExitIp').textContent = w.exit_ip || '-';
+      document.getElementById('warpExitLoc').textContent = `Location: ${w.location || '-'}${w.colo ? ' (' + w.colo + ')' : ''}`;
+
+      document.getElementById('tuneBbrVal').textContent = `${(t.congestion_control || 'unknown').toUpperCase()} / ${t.default_qdisc || '-'}`;
+      document.getElementById('tuneQdiscInfo').textContent = `TFO=${t.tcp_fastopen || '0'} · MTU Probe=${t.tcp_mtu_probing || '0'} · SlowStart=${t.slow_start_after_idle || '1'}`;
+      document.getElementById('tuneBufInfo').textContent = t.rmem_max ? `Max Socket Buffer: ${fmtBytes(t.rmem_max)}` : 'BBR + FQ + TFO + 16MB Buffers';
+
+      document.getElementById('warpEnabled').checked = Boolean(w.enabled);
+      document.getElementById('warpDirectIpv4').checked = Boolean(w.direct_ipv4_only);
+      document.getElementById('warpBlockQuic').checked = w.block_quic !== false;
+      document.getElementById('warpPort').value = w.port || 40000;
+      document.getElementById('warpDomains').value = (w.domains || []).join('\n');
+    } catch (e) {
+      showToast(e.message, 'error');
+    }
+  }
+
+  function resetWarpDefaults() {
+    if (warpDefaultsCache.length) {
+      document.getElementById('warpDomains').value = warpDefaultsCache.join('\n');
+      showToast('AI + TikTok + Streaming default domains loaded. Click Save to apply.');
+    }
+  }
+
+  function addTikTokDomains() {
+    if (!warpTiktokCache.length) return;
+    const area = document.getElementById('warpDomains');
+    const existing = area.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const set = new Set(existing);
+    let added = 0;
+    for (const d of warpTiktokCache) {
+      if (!set.has(d)) { existing.push(d); set.add(d); added++; }
+    }
+    area.value = existing.join('\n');
+    showToast(added ? `Added ${added} TikTok domains. Click Save to apply.` : 'TikTok domains are already in the list.');
+  }
+
+  async function saveWarpSettings(e) {
+    e.preventDefault();
+    const btn = document.getElementById('warpSaveBtn');
+    btn.disabled = true;
+    btn.textContent = 'Validating & Applying...';
+    try {
+      const r = await api('/api/warp/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: document.getElementById('warpEnabled').checked,
+          port: parseInt(document.getElementById('warpPort').value, 10) || 40000,
+          domains: document.getElementById('warpDomains').value,
+          direct_ipv4_only: document.getElementById('warpDirectIpv4').checked,
+          block_quic: document.getElementById('warpBlockQuic').checked
+        })
+      });
+      showToast(r.message);
+      loadWarp();
+      loadStats();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Save & Apply WARP Routing to Xray';
+    }
+  }
+
+  async function installWarp() {
+    const btn = document.getElementById('warpInstallBtn');
+    const port = parseInt(document.getElementById('warpPort').value, 10) || 40000;
+    btn.disabled = true;
+    btn.textContent = 'Installing WARP (Proxy Mode)...';
+    try {
+      const r = await api('/api/warp/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ port, enable_routing: true })
+      });
+      showToast(r.message);
+      loadWarp();
+      loadStats();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '1-Click Install / Repair WARP';
+    }
+  }
+
+  async function reconnectWarp() {
+    const btn = document.getElementById('warpReconnectBtn');
+    btn.disabled = true;
+    btn.textContent = 'Rotating IP...';
+    try {
+      const r = await api('/api/warp/reconnect', { method: 'POST' });
+      showToast(r.message);
+      loadWarp();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Rotate WARP IP';
+    }
+  }
+
+  async function applySpeedTuning() {
+    const btn = document.getElementById('tuneSpeedBtn');
+    btn.disabled = true;
+    btn.textContent = 'Tuning Kernel...';
+    try {
+      const r = await api('/api/system/tune-speed', { method: 'POST' });
+      showToast(r.message);
+      loadWarp();
+      loadStats();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Apply V4 Speed Tuning';
+    }
   }
 
   // ==================== INIT ====================

@@ -4,6 +4,7 @@ import subprocess
 from .database import db_session, get_setting
 
 SSHD_PORTS_CONF = "/etc/ssh/sshd_config.d/99-jnext-ports.conf"
+SSH_SOCKET_DROPIN = "/etc/systemd/system/ssh.socket.d/99-jnext-ports.conf"
 STUNNEL_CONF = "/etc/stunnel/stunnel.conf"
 STUNNEL_PEM = "/etc/stunnel/stunnel.pem"
 LIMITS_CONF = "/etc/security/limits.d/99-jnext.conf"
@@ -22,25 +23,34 @@ def sync_stunnel_pem():
         os.chmod(STUNNEL_PEM, 0o600)
 
 
+def _sync_ubuntu24_ssh_socket(ports: list[int]):
+    """Ubuntu 24.04 uses ssh.socket activation, which ignores sshd_config Port unless ssh.socket.d is updated."""
+    r = subprocess.run(["systemctl", "is-active", "ssh.socket"], capture_output=True, text=True, timeout=5)
+    if r.stdout.strip() != "active":
+        return
+    os.makedirs(os.path.dirname(SSH_SOCKET_DROPIN), exist_ok=True)
+    lines = ["[Socket]", "ListenStream="]
+    for p in sorted(set(ports)):
+        lines.append(f"ListenStream={p}")
+    with open(SSH_SOCKET_DROPIN, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    subprocess.run(["systemctl", "daemon-reload"], capture_output=True, timeout=10)
+    subprocess.run(["systemctl", "restart", "ssh.socket"], capture_output=True, timeout=10)
+
+
 def apply_ssh_and_stunnel_ports() -> tuple[bool, str]:
-    """
-    Dynamically configures ANY custom Direct SSH ports and Stunnel SSL ports,
-    opens them in UFW, and reloads sshd & stunnel4 safely.
-    """
     with db_session() as conn:
         rows = conn.execute("SELECT * FROM ssh_ports WHERE enable = 1 ORDER BY port ASC").fetchall()
 
     direct_ports = [int(r["port"]) for r in rows if r["mode"] == "direct"]
     stunnel_ports = [int(r["port"]) for r in rows if r["mode"] == "stunnel"]
 
-    # Always keep port 22 in direct_ports so admin never gets locked out of PuTTY
     if 22 not in direct_ports:
         direct_ports.insert(0, 22)
 
-    # 1. Configure SSHD direct ports
     os.makedirs(os.path.dirname(SSHD_PORTS_CONF), exist_ok=True)
     sshd_lines = [
-        "# Managed by JNext Panel v3",
+        "# Managed by JNext Panel v4",
         "ClientAliveInterval 30",
         "ClientAliveCountMax 3",
         "PasswordAuthentication yes",
@@ -52,20 +62,20 @@ def apply_ssh_and_stunnel_ports() -> tuple[bool, str]:
     with open(SSHD_PORTS_CONF, "w") as f:
         f.write("\n".join(sshd_lines) + "\n")
 
-    # Validate sshd config before reload
     chk = subprocess.run(["sshd", "-t"], capture_output=True, text=True, timeout=5)
     if chk.returncode != 0:
         return False, f"SSHD config error: {chk.stderr.strip()}"
+
+    _sync_ubuntu24_ssh_socket(direct_ports)
     subprocess.run(["systemctl", "reload", "ssh"], capture_output=True, timeout=5)
     subprocess.run(["systemctl", "reload", "sshd"], capture_output=True, timeout=5)
 
-    # 2. Configure Stunnel4 dynamic SSL ports
     sync_stunnel_pem()
     os.makedirs("/etc/stunnel", exist_ok=True)
     os.makedirs("/var/run/stunnel4", exist_ok=True)
 
     stunnel_lines = [
-        "# Managed by JNext Panel v3",
+        "# Managed by JNext Panel v4",
         "pid = /var/run/stunnel4/stunnel.pid",
         f"cert = {STUNNEL_PEM}",
         "client = no",
@@ -100,7 +110,7 @@ def sync_ssh_limits():
     with db_session() as conn:
         users = conn.execute("SELECT username, max_logins FROM ssh_users WHERE enable = 1").fetchall()
     os.makedirs(os.path.dirname(LIMITS_CONF), exist_ok=True)
-    lines = ["# Managed by JNext Panel v3"]
+    lines = ["# Managed by JNext Panel v4"]
     for u in users:
         if u["max_logins"] > 0:
             lines.append(f"{u['username']} hard maxlogins {int(u['max_logins'])}")
@@ -109,10 +119,8 @@ def sync_ssh_limits():
 
 
 def get_online_ssh_sessions() -> dict:
-    """Returns active SSH sessions per username: {username: count}."""
     sessions = {}
     try:
-        # Match sshd child processes like: sshd(?:-session)?: username@notty or sshd(?:-session)?: username@pts/0
         r = subprocess.run(["ps", "-eo", "user,args"], capture_output=True, text=True, timeout=3)
         for line in r.stdout.splitlines():
             m = re.search(r"sshd(?:-session)?:\s+([a-zA-Z0-9_-]+)@", line)

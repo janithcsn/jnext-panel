@@ -4,9 +4,53 @@ import secrets
 import hashlib
 import json
 from contextlib import contextmanager
-from datetime import datetime
 
 DB_PATH = os.environ.get("JNEXT_DB_PATH", "/opt/jnext/data/jnext.db")
+
+V40_DEFAULT_WARP_DOMAINS = [
+    "domain:gemini.google.com",
+    "domain:generativelanguage.googleapis.com",
+    "domain:aistudio.google.com",
+    "domain:alkalimakersuite-pa.clients6.google.com",
+    "domain:proactivebackend-pa.googleapis.com",
+    "domain:bard.google.com",
+    "domain:makersuite.google.com",
+    "domain:geller-pa.googleapis.com",
+    "domain:google.com",
+    "domain:googleapis.com",
+    "domain:openai.com",
+    "domain:chatgpt.com",
+    "domain:oaistatic.com",
+    "domain:oaiusercontent.com",
+    "domain:claude.ai",
+    "domain:anthropic.com",
+    "domain:perplexity.ai",
+    "domain:netflix.com",
+    "domain:nflxvideo.net",
+]
+
+TIKTOK_WARP_DOMAINS = [
+    "domain:tiktok.com",
+    "domain:tiktokv.com",
+    "domain:tiktokcdn.com",
+    "domain:tiktokcdn-us.com",
+    "domain:tiktokcdn-eu.com",
+    "domain:tiktokw.us",
+    "domain:tiktokw.eu",
+    "domain:ttwstatic.com",
+    "domain:musical.ly",
+    "domain:byteoversea.com",
+    "domain:ibytedtos.com",
+    "domain:ibyteimg.com",
+    "domain:sgsnssdk.com",
+    "domain:isnssdk.com",
+    "domain:ipstatp.com",
+    "domain:pstatp.com",
+    "domain:byteintl.com",
+    "domain:bytedance.com",
+]
+
+DEFAULT_WARP_DOMAINS = V40_DEFAULT_WARP_DOMAINS + TIKTOK_WARP_DOMAINS
 
 
 def hash_password(password: str, salt: str = None) -> str:
@@ -132,7 +176,7 @@ def init_db():
         );
         """)
 
-        if conn.execute("PRAGMA user_version").fetchone()[0] > 3:
+        if conn.execute("PRAGMA user_version").fetchone()[0] > 4:
             raise ValueError("Database belongs to a newer panel")
         conn.execute("BEGIN IMMEDIATE")
         for table, additions in {
@@ -153,7 +197,8 @@ def init_db():
             conn.execute("UPDATE ssh_users SET usage_token=? WHERE id=?",
                          (secrets.token_urlsafe(24), row[0]))
         conn.execute("UPDATE ssh_users SET password='' WHERE password <> ''")
-        conn.execute("PRAGMA user_version=3")
+        conn.execute("PRAGMA user_version=4")
+
         defaults = {
             "admin_user": "admin",
             "admin_pass_hash": hash_password(os.environ.get("JNEXT_INITIAL_PASSWORD") or secrets.token_urlsafe(24)),
@@ -167,17 +212,33 @@ def init_db():
             "ssl_key_path": "/opt/jnext/certs/privkey.pem",
             "ssl_mode": "self-signed",
             "sub_base_url": "",
+            "warp_enabled": "0",
+            "warp_port": "40000",
+            "warp_domains": json.dumps(DEFAULT_WARP_DOMAINS),
+            "direct_ipv4_only": "1",
+            "block_quic": "1",
         }
         for k, v in defaults.items():
             conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
 
-        # Seed default SSH ports (22 direct, 445 stunnel) if table empty
+        # Auto-upgrade unmodified v4.0 default WARP domains to include TikTok
+        existing_wd = conn.execute("SELECT value FROM settings WHERE key = 'warp_domains'").fetchone()
+        if existing_wd:
+            try:
+                cur_list = json.loads(existing_wd["value"])
+                if cur_list == V40_DEFAULT_WARP_DOMAINS:
+                    conn.execute(
+                        "UPDATE settings SET value = ? WHERE key = 'warp_domains'",
+                        (json.dumps(DEFAULT_WARP_DOMAINS),),
+                    )
+            except Exception:
+                pass
+
         cnt = conn.execute("SELECT COUNT(*) FROM ssh_ports").fetchone()[0]
         if cnt == 0:
             conn.execute("INSERT OR IGNORE INTO ssh_ports (port, mode, remark, enable) VALUES (22, 'direct', 'System SSH', 1)")
             conn.execute("INSERT OR IGNORE INTO ssh_ports (port, mode, remark, enable) VALUES (445, 'stunnel', 'Stunnel SSL Default', 1)")
 
-        # Seed useful default ISP templates for Sri Lanka / Cloudflare
         t_cnt = conn.execute("SELECT COUNT(*) FROM isp_templates").fetchone()[0]
         if t_cnt == 0:
             conn.execute("""

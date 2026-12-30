@@ -191,3 +191,88 @@ class Panel(unittest.TestCase):
             response=self.api.post('/api/ssh/users',json={'username':'other','password':'example-test'})
         self.assertEqual(response.status_code,409)
         self.run_os.assert_not_called()
+
+    def test_warp_routing_and_flat_socks(self):
+        cfg = x.build_xray_config()
+        tags = [o['tag'] for o in cfg['outbounds']]
+        self.assertNotIn('warp', tags)
+        self.assertEqual(cfg['outbounds'][0]['settings']['domainStrategy'], 'UseIPv4')
+
+        r = self.api.post('/api/warp/settings', json={
+            'enabled': True,
+            'port': 40000,
+            'domains': 'gemini.google.com\ndomain:openai.com\n# comment\nchatgpt.com',
+            'direct_ipv4_only': True,
+        })
+        self.assertEqual(r.status_code, 200, r.text)
+        cfg2 = x.build_xray_config()
+        warp_out = next(o for o in cfg2['outbounds'] if o['tag'] == 'warp')
+        self.assertEqual(warp_out['settings'], {'address': '127.0.0.1', 'port': 40000})
+        self.assertEqual(cfg2['routing']['domainStrategy'], 'IPIfNonMatch')
+        warp_rule = next(ru for ru in cfg2['routing']['rules'] if ru.get('outboundTag') == 'warp')
+        self.assertIn('domain:gemini.google.com', warp_rule['domain'])
+        self.assertIn('domain:chatgpt.com', warp_rule['domain'])
+
+    def test_warp_settings_rollback_on_xray_fail(self):
+        self.apply.return_value = (False, 'bad socks')
+        r = self.api.post('/api/warp/settings', json={
+            'enabled': True,
+            'port': 40001,
+            'domains': ['domain:gemini.google.com'],
+            'direct_ipv4_only': True,
+        })
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(db.get_setting('warp_enabled'), '0')
+        self.assertEqual(db.get_setting('warp_port'), '40000')
+
+    def test_inbound_toggle_and_delete_rollback(self):
+        self.apply.return_value = (False, 'xray failed')
+        self.assertEqual(self.api.put('/api/inbounds/1/toggle').status_code, 503)
+        self.assertEqual(self.api.delete('/api/inbounds/1').status_code, 503)
+        with db.db_session() as c:
+            row = c.execute('SELECT enable FROM inbounds WHERE id=1').fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row['enable'], 1)
+
+    def test_login_rate_limit_and_https_cookie(self):
+        main._login_failures.clear()
+        self.api.cookies.clear()
+        for _ in range(main.LOGIN_MAX_ATTEMPTS):
+            r = self.api.post('/api/login', json={'username': 'admin', 'password': 'wrong-password'})
+            self.assertEqual(r.status_code, 401)
+        r_blocked = self.api.post('/api/login', json={'username': 'admin', 'password': 'wrong-password'})
+        self.assertEqual(r_blocked.status_code, 429)
+        main._login_failures.clear()
+
+    def test_reality_uri_shortid_and_sub_portal(self):
+        with db.db_session() as c:
+            c.execute("UPDATE inbounds SET network='tcp', security='reality', reality_pubkey='PUB123', reality_shortid='ab12,cd34' WHERE id=1")
+        r = self.api.get('/api/clients/1/link')
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('sid=ab12', r.json()['uri'])
+        self.assertNotIn('cd34', r.json()['uri'])
+        r_sub = self.api.get('/sub/token', headers={'user-agent': 'Mozilla/5.0 Chrome/120'})
+        self.assertEqual(r_sub.status_code, 200)
+        self.assertIn('"status": "Active"', r_sub.text)
+
+    def test_tiktok_domains_and_quic_block(self):
+        cfg = x.build_xray_config()
+        quic_rules = [r for r in cfg['routing']['rules'] if r.get('network') == 'udp' and str(r.get('port')) == '443']
+        self.assertEqual(len(quic_rules), 1)
+        self.assertEqual(quic_rules[0]['outboundTag'], 'blocked')
+
+        r = self.api.post('/api/warp/settings', json={
+            'enabled': True,
+            'port': 40000,
+            'domains': db.DEFAULT_WARP_DOMAINS,
+            'direct_ipv4_only': True,
+            'block_quic': False,
+        })
+        self.assertEqual(r.status_code, 200, r.text)
+        cfg2 = x.build_xray_config()
+        quic_rules2 = [ru for ru in cfg2['routing']['rules'] if ru.get('network') == 'udp' and str(ru.get('port')) == '443']
+        self.assertEqual(len(quic_rules2), 0)
+        warp_rule = next(ru for ru in cfg2['routing']['rules'] if ru.get('outboundTag') == 'warp')
+        self.assertIn('domain:tiktok.com', warp_rule['domain'])
+        self.assertIn('domain:tiktokv.com', warp_rule['domain'])
+        self.assertIn('domain:byteoversea.com', warp_rule['domain'])

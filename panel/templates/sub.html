@@ -57,12 +57,18 @@
       </div>
     </div>
 
+    <div id="configPickerWrap" class="mb-4 hidden">
+      <label class="block text-xs text-slate-400 mb-1">Select ISP / Route Config</label>
+      <select id="configSelect" onchange="selectConfig(this.value)"
+        class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 text-sm focus:outline-none focus:border-cyan-400"></select>
+    </div>
+
     <div class="flex justify-center mb-5">
       <div id="qrcode" class="p-3 bg-white rounded-xl"></div>
     </div>
 
     <div class="space-y-2.5">
-      <button onclick="copyText(SUB.default_uri, 'VPN Config link copied!')"
+      <button onclick="copyText(currentUri, 'VPN Config link copied!')"
         class="w-full py-3 rounded-xl font-semibold bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 transition">
         Copy VPN Config Link
       </button>
@@ -77,23 +83,31 @@
 
   <script>
     const SUB = __JNEXT_SUB_DATA__;
+    let currentUri = SUB.default_uri;
     function fmtBytes(b) {
       if (!b || b <= 0) return '0 B';
       const u = ['B', 'KB', 'MB', 'GB', 'TB'];
-      const i = Math.floor(Math.log(b) / Math.log(1024));
+      const i = Math.min(u.length - 1, Math.floor(Math.log(b) / Math.log(1024)));
       return (b / Math.pow(1024, i)).toFixed(2) + ' ' + u[i];
     }
     document.getElementById('userEmail').textContent = `${SUB.email} (${SUB.protocol} • ${SUB.network})`;
     const badge = document.getElementById('statusBadge');
-    const expired = SUB.expiry_time > 0 && Date.now() > SUB.expiry_time;
     const totalUsed = (SUB.up || 0) + (SUB.down || 0);
-    if (SUB.enable && !expired) {
+    const state = SUB.status || (SUB.enable ? 'Active' : 'Locked');
+    if (state === 'Active') {
       badge.textContent = 'ACTIVE';
       badge.className += ' bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+    } else if (state === 'Quota used') {
+      badge.textContent = 'QUOTA USED';
+      badge.className += ' bg-amber-500/20 text-amber-300 border border-amber-500/30';
+    } else if (state === 'Expired') {
+      badge.textContent = 'EXPIRED';
+      badge.className += ' bg-rose-500/20 text-rose-300 border border-rose-500/30';
     } else {
-      badge.textContent = expired ? 'EXPIRED' : 'DISABLED';
+      badge.textContent = 'LOCKED';
       badge.className += ' bg-rose-500/20 text-rose-300 border border-rose-500/30';
     }
+
     document.getElementById('usedData').textContent = fmtBytes(totalUsed);
     document.getElementById('limitData').textContent = SUB.limit_gb > 0 ? `${SUB.limit_gb} GB` : 'Unlimited';
     document.getElementById('upDownData').textContent = `↑ ${fmtBytes(SUB.up)}  ↓ ${fmtBytes(SUB.down)}`;
@@ -109,7 +123,25 @@
     } else {
       document.getElementById('pctLabel').textContent = 'Unlimited';
     }
-    new QRCode(document.getElementById('qrcode'), { text: SUB.default_uri, width: 170, height: 170 });
+
+    function renderQr(uri) {
+      currentUri = uri;
+      const qr = document.getElementById('qrcode');
+      qr.innerHTML = '';
+      new QRCode(qr, { text: uri, width: 170, height: 170 });
+    }
+
+    function selectConfig(idx) {
+      const item = (SUB.configs || [])[Number(idx)];
+      if (item) renderQr(item.uri);
+    }
+
+    if (SUB.configs && SUB.configs.length > 1) {
+      const sel = document.getElementById('configSelect');
+      sel.innerHTML = SUB.configs.map((c, i) => `<option value="${i}">${c.name}</option>`).join('');
+      document.getElementById('configPickerWrap').classList.remove('hidden');
+    }
+    renderQr(SUB.default_uri);
 
     function copyText(txt, msg) {
       navigator.clipboard.writeText(txt).then(() => {
